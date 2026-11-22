@@ -3,107 +3,118 @@
 [ext_resource type="Script" path="res://scenes/battle/ui/battle_hud.gd" id="1_hud"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_top_chrome"]
-bg_color = Color(0.89, 0.91, 0.94, 1)
-border_width_bottom = 3
-border_color = Color(0.06, 0.09, 0.16, 1)
-shadow_color = Color(0.06, 0.09, 0.16, 1)
-shadow_offset = Vector2(0, 3)
+bg_color = Color(0.055, 0.078, 0.137, 0.96)
+border_width_bottom = 1
+border_color = Color(0.239, 0.851, 0.941, 0.28)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+shadow_color = Color(0, 0, 0, 0.42)
+shadow_offset = Vector2(0, 5)
+shadow_size = 10
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_tab_strip"]
-bg_color = Color(0.80, 0.84, 0.88, 1)
-border_width_bottom = 2
-border_color = Color(0.06, 0.09, 0.16, 1)
+bg_color = Color(0.043, 0.063, 0.118, 0.94)
+border_width_bottom = 1
+border_color = Color(0.55, 0.72, 1, 0.18)
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_active_tab"]
 content_margin_left = 10.0
 content_margin_top = 4.0
 content_margin_right = 10.0
 content_margin_bottom = 4.0
-bg_color = Color(0.22, 0.74, 0.97, 1)
-border_width_left = 3
-border_width_top = 3
-border_width_right = 3
-border_color = Color(0.06, 0.09, 0.16, 1)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-shadow_color = Color(0.06, 0.09, 0.16, 1)
-shadow_offset = Vector2(2, 2)
+bg_color = Color(0.09, 0.36, 0.52, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_color = Color(0.239, 0.851, 0.941, 0.85)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+shadow_color = Color(0.239, 0.851, 0.941, 0.22)
+shadow_offset = Vector2(0, 4)
+shadow_size = 8
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_rival_pill"]
 content_margin_left = 10.0
 content_margin_top = 4.0
 content_margin_right = 10.0
 content_margin_bottom = 4.0
-bg_color = Color(0.94, 0.27, 0.27, 1)
-border_width_left = 3
-border_width_top = 3
-border_width_right = 3
-border_color = Color(0.06, 0.09, 0.16, 1)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-shadow_color = Color(0.06, 0.09, 0.16, 1)
-shadow_offset = Vector2(2, 2)
+bg_color = Color(0.38, 0.08, 0.17, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_color = Color(1, 0.361, 0.541, 0.80)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+shadow_color = Color(1, 0.361, 0.541, 0.20)
+shadow_offset = Vector2(0, 4)
+shadow_size = 8
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_url_pill"]
 content_margin_left = 14.0
 content_margin_top = 4.0
 content_margin_right = 14.0
 content_margin_bottom = 4.0
-bg_color = Color(1, 1, 1, 1)
-border_width_left = 3
-border_width_top = 3
-border_width_right = 3
-border_width_bottom = 3
-border_color = Color(0.06, 0.09, 0.16, 1)
-corner_radius_top_left = 8
-corner_radius_top_right = 8
-corner_radius_bottom_left = 8
-corner_radius_bottom_right = 8
-shadow_color = Color(0.06, 0.09, 0.16, 1)
-shadow_offset = Vector2(2, 3)
+bg_color = Color(0.078, 0.106, 0.18, 0.88)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.47, 0.60, 0.86, 0.30)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_left = 10
+corner_radius_bottom_right = 10
+shadow_color = Color(0, 0, 0, 0.38)
+shadow_offset = Vector2(0, 3)
+shadow_size = 8
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bottom_dock"]
-bg_color = Color(0.12, 0.23, 0.37, 1)
-border_width_top = 3
-border_color = Color(0.06, 0.09, 0.16, 1)
-shadow_color = Color(0.06, 0.09, 0.16, 1)
-shadow_offset = Vector2(0, -3)
+bg_color = Color(0.055, 0.078, 0.137, 0.96)
+border_width_top = 1
+border_color = Color(0.55, 0.72, 1, 0.24)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+shadow_color = Color(0, 0, 0, 0.42)
+shadow_offset = Vector2(0, -5)
+shadow_size = 10
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_coin_badge"]
 content_margin_left = 10.0
 content_margin_top = 4.0
 content_margin_right = 10.0
 content_margin_bottom = 4.0
-bg_color = Color(0.98, 0.75, 0.14, 1)
-border_width_left = 3
-border_width_top = 3
-border_width_right = 3
-border_width_bottom = 3
-border_color = Color(0.06, 0.09, 0.16, 1)
-corner_radius_top_left = 6
-corner_radius_top_right = 6
-corner_radius_bottom_left = 6
-corner_radius_bottom_right = 6
-shadow_color = Color(0.06, 0.09, 0.16, 1)
-shadow_offset = Vector2(2, 3)
+bg_color = Color(0.30, 0.22, 0.07, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.776, 0.361, 0.72)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_left = 10
+corner_radius_bottom_right = 10
+shadow_color = Color(1, 0.776, 0.361, 0.16)
+shadow_offset = Vector2(0, 4)
+shadow_size = 8
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_merge_badge"]
 content_margin_left = 10.0
 content_margin_top = 4.0
 content_margin_right = 10.0
 content_margin_bottom = 4.0
-bg_color = Color(0.89, 0.91, 0.94, 1)
-border_width_left = 3
-border_width_top = 3
-border_width_right = 3
-border_width_bottom = 3
-border_color = Color(0.06, 0.09, 0.16, 1)
-corner_radius_top_left = 6
-corner_radius_top_right = 6
-corner_radius_bottom_left = 6
-corner_radius_bottom_right = 6
-shadow_color = Color(0.06, 0.09, 0.16, 1)
-shadow_offset = Vector2(2, 3)
+bg_color = Color(0.078, 0.106, 0.18, 0.88)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.47, 0.60, 0.86, 0.30)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_left = 10
+corner_radius_bottom_right = 10
+shadow_color = Color(0, 0, 0, 0.34)
+shadow_offset = Vector2(0, 4)
+shadow_size = 8
 
 [node name="BattleHUD" type="CanvasLayer"]
 script = ExtResource("1_hud")
@@ -171,14 +182,14 @@ theme_override_constants/separation = 8
 
 [node name="Favicon" type="Label" parent="TopChrome/TabStrip/ActiveTabPill/HBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.06, 0.09, 0.16, 1)
+theme_override_colors/font_color = Color(0.918, 0.949, 1, 1)
 theme_override_font_sizes/font_size = 12
 text = "🌐"
 
 [node name="TabNameLabel" type="Label" parent="TopChrome/TabStrip/ActiveTabPill/HBox"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.06, 0.09, 0.16, 1)
+theme_override_colors/font_color = Color(0.918, 0.949, 1, 1)
 theme_override_font_sizes/font_size = 12
 text = "My Tab"
 clip_text = true
@@ -327,7 +338,7 @@ size_flags_horizontal = 3
 [node name="TimerLabel" type="Label" parent="TopChrome/URLBar/CenterHBox"]
 custom_minimum_size = Vector2(70, 0)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.06, 0.09, 0.16, 1)
+theme_override_colors/font_color = Color(0.918, 0.949, 1, 1)
 theme_override_font_sizes/font_size = 20
 text = "03:00"
 horizontal_alignment = 1
@@ -388,7 +399,7 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_coin_badge")
 
 [node name="CoinsLabel" type="Label" parent="BottomDock/HBox/CoinBadge"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.06, 0.09, 0.16, 1)
+theme_override_colors/font_color = Color(0.918, 0.949, 1, 1)
 theme_override_font_sizes/font_size = 16
 text = "$60 Coins"
 horizontal_alignment = 1
@@ -400,10 +411,36 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_merge_badge")
 
 [node name="MergeLabel" type="Label" parent="BottomDock/HBox/MergeIndicator"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.06, 0.09, 0.16, 1)
+theme_override_colors/font_color = Color(0.918, 0.949, 1, 1)
 theme_override_font_sizes/font_size = 12
 text = "[Unit] ➔ [Upgraded]"
 horizontal_alignment = 1
+
+[node name="TowerPreview" type="PanelContainer" parent="BottomDock/HBox"]
+custom_minimum_size = Vector2(112, 42)
+layout_mode = 2
+
+[node name="Icons" type="HBoxContainer" parent="BottomDock/HBox/TowerPreview"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="AdBlockerIcon" type="TextureRect" parent="BottomDock/HBox/TowerPreview/Icons"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+expand_mode = 3
+stretch_mode = 5
+
+[node name="FirewallIcon" type="TextureRect" parent="BottomDock/HBox/TowerPreview/Icons"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+expand_mode = 3
+stretch_mode = 5
+
+[node name="CacheIcon" type="TextureRect" parent="BottomDock/HBox/TowerPreview/Icons"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+expand_mode = 3
+stretch_mode = 5
 
 [node name="BuyTowerBtn" type="Button" parent="BottomDock/HBox"]
 custom_minimum_size = Vector2(150, 42)

@@ -2,8 +2,8 @@ class_name TriangulationOverlay
 extends Node2D
 
 # Visualizer for Tab Bar Triangulation:
-# Renders laser beams connecting the 3 tabs of the L-formation
-# and displays a central holographic 30-second countdown ring.
+# wide soft-glow cyan lasers + bright cores between the 3 L-formation tabs,
+# with a sleek circular hold-timer ring at the centroid.
 
 var is_active: bool = false
 var l_tabs: Array = [] # [Corner, Arm1, Arm2]
@@ -37,7 +37,6 @@ func _draw() -> void:
 	if not is_active or l_tabs.size() < 3:
 		return
 
-	# Verify all tabs are still valid instances
 	for t in l_tabs:
 		if not is_instance_valid(t):
 			return
@@ -47,35 +46,63 @@ func _draw() -> void:
 	var p3: Vector2 = (l_tabs[2] as Node2D).global_position
 
 	var pulse: float = (sin(pulse_time) + 1.0) * 0.5
-	var beam_col := Color(0.1, 0.9, 1.0, 0.75 + pulse * 0.25)
-	var glow_col := Color(0.2, 0.6, 1.0, 0.35 + pulse * 0.2)
+	var core_col := VisualThemeLib.with_alpha(VisualThemeLib.CYAN, 0.88 + pulse * 0.12)
+	var glow_col := VisualThemeLib.with_alpha(VisualThemeLib.BLUE, 0.16 + pulse * 0.10)
+	var core_width := 2.0 + pulse * 1.0
 
-	# Outer glow lines
-	draw_line(p1, p2, glow_col, 8.0)
-	draw_line(p1, p3, glow_col, 8.0)
-	draw_line(p2, p3, glow_col, 4.0) # hypotenuse bracket
+	# Wide soft glow, then medium bloom, then a crisp cyan core.
+	for pair in [[p1, p2], [p1, p3], [p2, p3]]:
+		var a: Vector2 = pair[0]
+		var b: Vector2 = pair[1]
+		draw_line(a, b, VisualThemeLib.with_alpha(glow_col, 0.55), 18.0, true)
+		draw_line(a, b, VisualThemeLib.with_alpha(glow_col, 1.0), 9.0, true)
+		draw_line(a, b, core_col, core_width, true)
 
-	# Core laser lines
-	draw_line(p1, p2, beam_col, 3.0)
-	draw_line(p1, p3, beam_col, 3.0)
-	draw_line(p2, p3, beam_col, 1.5)
+	# Soft nodes where the beams meet each tab.
+	for p in [p1, p2, p3]:
+		VisualThemeLib.draw_glow(
+			self, p, 20.0,
+			VisualThemeLib.with_alpha(VisualThemeLib.CYAN, 0.34 + pulse * 0.12),
+			8, 1.0
+		)
+		draw_circle(p, 3.5, core_col)
 
-	# Holographic center ring between the 3 tabs
+	# Sleek circular hold-timer ring at the centroid.
 	var center := (p1 + p2 + p3) / 3.0
-	var ring_radius: float = 28.0
-	draw_circle(center, ring_radius + 4.0, Color(0.05, 0.1, 0.15, 0.7))
-	draw_arc(center, ring_radius, 0, TAU, 32, beam_col, 2.5)
+	var ring_radius := 30.0
+	VisualThemeLib.draw_glow(
+		self, center, ring_radius + 12.0,
+		VisualThemeLib.with_alpha(VisualThemeLib.CYAN, 0.22), 8, 1.0
+	)
+	draw_circle(center, ring_radius + 3.0, Color(0.03, 0.06, 0.12, 0.82))
+	draw_arc(
+		center, ring_radius, 0.0, TAU, 64,
+		VisualThemeLib.with_alpha(VisualThemeLib.CYAN, 0.42), 4.0, true
+	)
+	draw_arc(
+		center, ring_radius - 5.0, 0.0, TAU, 64,
+		VisualThemeLib.with_alpha(VisualThemeLib.BORDER_STRONG, 0.55), 1.2, true
+	)
 
-	# Progress arc
-	var progress := clampf(hold_time / target_time, 0.0, 1.0)
+	var progress := clampf(hold_time / maxf(target_time, 0.001), 0.0, 1.0)
 	if progress > 0.0:
-		draw_arc(center, ring_radius - 4.0, -PI * 0.5, -PI * 0.5 + (TAU * progress), 32, Color(1.0, 0.8, 0.2), 3.5)
+		var start_angle := -PI * 0.5
+		draw_arc(
+			center, ring_radius, start_angle, start_angle + TAU * progress, 64,
+			VisualThemeLib.with_alpha(VisualThemeLib.GREEN, 0.95), 5.0, true
+		)
 
-	# Hold countdown text
 	var remaining: float = maxf(0.0, target_time - hold_time)
-	var time_str := "%.1fs" % remaining
-	var font := ThemeDB.fallback_font
-	draw_string(font, center + Vector2(-16, 4), time_str, HORIZONTAL_ALIGNMENT_CENTER, -1, 12, Color.WHITE)
-
-	var label_str := "HOLD"
-	draw_string(font, center + Vector2(-16, -10), label_str, HORIZONTAL_ALIGNMENT_CENTER, -1, 9, Color(0.3, 0.9, 1.0))
+	var font := VisualThemeLib.mono_text_font()
+	draw_string(
+		font, center + Vector2(-16.0, 5.0),
+		"%.1fs" % remaining,
+		HORIZONTAL_ALIGNMENT_CENTER, -1, 12,
+		VisualThemeLib.TEXT_PRIMARY
+	)
+	draw_string(
+		font, center + Vector2(-16.0, -9.0),
+		"HOLD",
+		HORIZONTAL_ALIGNMENT_CENTER, -1, 9,
+		VisualThemeLib.with_alpha(VisualThemeLib.CYAN, 0.92)
+	)

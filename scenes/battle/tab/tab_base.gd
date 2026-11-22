@@ -24,6 +24,7 @@ enum Faction {
 
 var current_hp: float = 100.0
 var is_active_focused: bool = false
+var is_mouse_hover: bool = false
 
 # Drag state with 10-pixel deadzone
 var is_dragging: bool = false
@@ -60,6 +61,7 @@ const CursorStrikeScene: PackedScene = preload("res://scenes/battle/cursor_strik
 const TowerScene: PackedScene = preload("res://scenes/battle/tower/tower.tscn")
 
 var _pin_sprite: Sprite2D = null
+var _pin_base_scale: Vector2 = Vector2.ONE
 var pin_sprite: Sprite2D:
 	get:
 		if _pin_sprite == null:
@@ -67,15 +69,16 @@ var pin_sprite: Sprite2D:
 		return _pin_sprite
 
 var _shield_sprite: Sprite2D = null
+var _shield_base_scale: Vector2 = Vector2.ONE
 var shield_sprite: Sprite2D:
 	get:
 		if _shield_sprite == null:
 			_setup_sprites()
 		return _shield_sprite
 
-const COLOR_PLAYER := Color(0.25, 0.85, 1.0) # Cyan/Blue
-const COLOR_RIVAL := Color(0.95, 0.25, 0.25)  # Crimson
-const COLOR_FOCUS := Color(1.0, 0.82, 0.15)  # Gold
+const COLOR_PLAYER := Color(0.239, 0.851, 0.941) # Cyan
+const COLOR_RIVAL := Color(1.0, 0.361, 0.541)   # Rose
+const COLOR_FOCUS := Color(1.0, 0.776, 0.361)   # Amber
 
 static func _load_atlas(filename: String) -> Texture2D:
 	var paths := [
@@ -94,13 +97,16 @@ func _setup_sprites() -> void:
 			_pin_sprite = Sprite2D.new()
 			_pin_sprite.name = "PinSprite"
 			add_child(_pin_sprite)
+		_pin_sprite.modulate = Color.WHITE
+		_pin_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		var pin_tex := _load_atlas("pin_icon.tres")
 		if pin_tex != null:
 			_pin_sprite.texture = pin_tex
 			var max_dim := maxf(pin_tex.get_width(), pin_tex.get_height())
 			if max_dim > 0.0:
 				var s := 22.0 / max_dim
-				_pin_sprite.scale = Vector2(s, s)
+				_pin_base_scale = Vector2(s, s)
+				_pin_sprite.scale = _pin_base_scale
 		_pin_sprite.position = Vector2(-48.0 + 14.0, 40.0 - 22.0)
 		_pin_sprite.visible = false
 		_pin_sprite.z_index = 5
@@ -111,13 +117,16 @@ func _setup_sprites() -> void:
 			_shield_sprite = Sprite2D.new()
 			_shield_sprite.name = "ShieldSprite"
 			add_child(_shield_sprite)
+		_shield_sprite.modulate = Color.WHITE
+		_shield_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		var shield_tex := _load_atlas("shield_icon.tres")
 		if shield_tex != null:
 			_shield_sprite.texture = shield_tex
 			var max_dim := maxf(shield_tex.get_width(), shield_tex.get_height())
 			if max_dim > 0.0:
 				var s := 56.0 / max_dim
-				_shield_sprite.scale = Vector2(s, s)
+				_shield_base_scale = Vector2(s, s)
+				_shield_sprite.scale = _shield_base_scale
 		_shield_sprite.position = Vector2(0, 0)
 		_shield_sprite.visible = false
 		_shield_sprite.z_index = 6
@@ -126,18 +135,17 @@ func _update_visual_nodes() -> void:
 	if _pin_sprite == null or _shield_sprite == null:
 		_setup_sprites()
 
-	var base_col := COLOR_RIVAL if faction == Faction.RIVAL else (COLOR_FOCUS if is_active_focused else COLOR_PLAYER)
-
+	# Sliced badge sprites stay full-color and un-tinted; visibility/scale carry state.
 	if _pin_sprite:
 		_pin_sprite.visible = (drag_cooldown_timer > 0.0)
-		_pin_sprite.modulate = base_col
+		_pin_sprite.modulate = Color.WHITE
 
 	if _shield_sprite:
 		if is_shielded():
 			_shield_sprite.visible = true
 			var pulse: float = (sin(Time.get_ticks_msec() * 0.008) + 1.0) * 0.5
-			var alpha: float = 0.5 + pulse * 0.45
-			_shield_sprite.modulate = Color(base_col.r, base_col.g, base_col.b, alpha)
+			_shield_sprite.modulate = Color.WHITE
+			_shield_sprite.scale = _shield_base_scale * (1.0 + pulse * 0.055)
 		else:
 			_shield_sprite.visible = false
 
@@ -154,9 +162,20 @@ func _ready() -> void:
 
 func set_faction(new_faction: Faction) -> void:
 	faction = new_faction
+
+	# A captured tab can never remain the player's focused tab.
+	if not is_player():
+		is_active_focused = false
+		var bm = get_node_or_null("/root/BattleManager") if is_inside_tree() else null
+		if bm and bm.active_focused_tab == self:
+			bm.clear_focused_tab()
+
 	for t in towers:
 		if is_instance_valid(t):
-			t.faction = "player" if faction == Faction.PLAYER else ("rival" if faction == Faction.RIVAL else "neutral")
+			if t.has_method("sync_faction_from_owner"):
+				t.sync_faction_from_owner()
+			else:
+				t.faction = faction_string()
 			if t.has_method("set_active_focus"):
 				t.set_active_focus(is_active_focused and is_player())
 			elif t.has_method("_update_visuals"):
@@ -168,6 +187,21 @@ func set_faction(new_faction: Faction) -> void:
 func is_player() -> bool: return faction == Faction.PLAYER
 func is_rival() -> bool: return faction == Faction.RIVAL
 func is_neutral() -> bool: return faction == Faction.NEUTRAL
+
+func faction_string() -> String:
+	match faction:
+		Faction.PLAYER: return "player"
+		Faction.RIVAL: return "rival"
+		Faction.NEUTRAL: return "neutral"
+	return "neutral"
+
+# Explicit ownership helper used by cross-node faction guards. Node.owner is a
+# reserved engine property, so gameplay ownership is exposed under this name.
+func owner_faction() -> String:
+	return faction_string()
+
+func is_owned_by(player_faction: String) -> bool:
+	return faction_string() == player_faction
 func is_inert() -> bool: return inert_timer > 0.0
 func is_shielded() -> bool: return shield_timer > 0.0
 func is_alive() -> bool: return current_hp > 0.0
@@ -176,6 +210,10 @@ func can_generate_coins() -> bool:
 	return is_player() and is_active_focused and not is_inert() and refresh_coin_penalty_timer <= 0.0
 
 func set_focused(focused: bool) -> void:
+	# Only player-owned tabs can carry Active Tab Focus, even if a caller tries
+	# to force it directly.
+	if focused and not is_player():
+		return
 	is_active_focused = focused
 	for t in towers:
 		if is_instance_valid(t) and t.has_method("set_active_focus"):
@@ -185,6 +223,11 @@ func set_focused(focused: bool) -> void:
 
 func _process(delta: float) -> void:
 	_update_visual_nodes()
+
+	var hovered := is_player() and not is_dragging and Rect2(Vector2(-48, -40), Vector2(96, 80)).has_point(to_local(get_global_mouse_position()))
+	if hovered != is_mouse_hover:
+		is_mouse_hover = hovered
+		queue_redraw()
 
 	# Tick cooldowns and state timers
 	if inert_timer > 0.0:
@@ -276,6 +319,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_start_drag()
 
 func _handle_tab_click() -> void:
+	if not is_player():
+		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if (now - last_click_time) <= DOUBLE_CLICK_WINDOW:
 		# Double Click -> Refresh Rush
@@ -287,6 +332,9 @@ func _handle_tab_click() -> void:
 		_request_active_focus()
 
 func _request_active_focus() -> void:
+	# Active Tab Focus is a player-only action. Rival/Neutral tabs never focus.
+	if not is_player():
+		return
 	var bm = get_node_or_null("/root/BattleManager")
 	if bm:
 		bm.request_tab_focus(self)
@@ -295,6 +343,8 @@ func _request_active_focus() -> void:
 # Execute Refresh Rush:
 # Resets merge progress, launches 5 cursor strikes, pauses enemy capture 2s, 4s coin penalty
 func execute_refresh_rush() -> void:
+	if not is_player():
+		return
 	var bm = get_node_or_null("/root/BattleManager")
 	if bm == null or not bm.can_use_refresh_rush():
 		return
@@ -496,6 +546,10 @@ func apply_sacrifice_shield(duration: float) -> void:
 	queue_redraw()
 
 func take_damage(amount: float, attacker_faction: String) -> void:
+	# Hard faction guard: a tab can never be damaged by its own faction.
+	if owner_faction() == attacker_faction:
+		return
+
 	if is_shielded():
 		var synth = get_node_or_null("/root/AudioSynth")
 		if synth:
@@ -601,6 +655,9 @@ func add_tower(tier: TabTower.Tier = TabTower.Tier.TIER_1) -> bool:
 	if tower.has_method("set_active_focus"):
 		tower.set_active_focus(is_active_focused and is_player())
 	add_child(tower)
+	# Towers always inherit ownership from their mounted tab.
+	if tower.has_method("sync_faction_from_owner"):
+		tower.sync_faction_from_owner()
 	towers.append(tower)
 	
 	# Execute safe cascade merging across existing turrets
@@ -636,77 +693,138 @@ func _draw() -> void:
 	var tab_w: float = 96.0
 	var tab_h: float = 80.0
 	var rect := Rect2(-tab_w * 0.5, -tab_h * 0.5, tab_w, tab_h)
-	var shadow_rect := Rect2(rect.position + Vector2(3, 4), rect.size)
+	var radius := 10.0
 
-	# Faction theme colors with vibrant flat-vector solid fills
-	var header_col: Color
-	var body_col: Color
-	var border_col: Color = Color(0.06, 0.09, 0.16) # #0F172A
-
+	# Faction-tinted glass palette.
+	var accent: Color
+	var body_top: Color
+	var body_bottom: Color
 	match faction:
 		Faction.PLAYER:
-			if is_active_focused:
-				header_col = Color(0.15, 0.45, 0.85) # Rich Chrome blue
-				body_col = Color(0.22, 0.74, 0.97)   # Vibrant Cyan/Blue #38BDF8
-			else:
-				header_col = Color(0.12, 0.35, 0.65)
-				body_col = Color(0.15, 0.55, 0.85)
+			accent = COLOR_PLAYER if not is_active_focused else COLOR_FOCUS
+			body_top = VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL_HI, 0.94)
+			body_bottom = VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL, 0.92)
 		Faction.RIVAL:
-			header_col = Color(0.72, 0.11, 0.11) # Alert red header #B91C1C
-			body_col = Color(0.94, 0.27, 0.27)   # Solid red #EF4444
+			accent = COLOR_RIVAL
+			body_top = VisualThemeLib.with_alpha(Color(0.25, 0.09, 0.16, 1.0), 0.94)
+			body_bottom = VisualThemeLib.with_alpha(Color(0.14, 0.06, 0.11, 1.0), 0.92)
 		Faction.NEUTRAL:
-			header_col = Color(0.40, 0.46, 0.54) # Neutral slate
-			body_col = Color(0.88, 0.91, 0.94)   # Blank Tab light #E2E8F0
+			accent = Color(0.58, 0.65, 0.78, 1.0)
+			body_top = VisualThemeLib.with_alpha(Color(0.13, 0.16, 0.23, 1.0), 0.92)
+			body_bottom = VisualThemeLib.with_alpha(Color(0.08, 0.11, 0.17, 1.0), 0.92)
 
-	# 1. Hard offset drop shadow (Vector2(3, 4), shadow_size = 0)
-	draw_rect(shadow_rect, Color(0.06, 0.09, 0.16), true)
+	var border_col := VisualThemeLib.with_alpha(accent, 0.55)
+	var glow_color := accent if is_rival() or is_active_focused else COLOR_PLAYER
 
-	# 2. Bold flat ring for Active Tab Focus
+	# Soft shadow + ambient faction glow behind the card.
+	VisualThemeLib.draw_soft_shadow(self, rect, radius, VisualThemeLib.SHADOW, 8.0, 5)
+	VisualThemeLib.draw_glow(self, rect.get_center(), 42.0, VisualThemeLib.with_alpha(glow_color, 0.16), 9, 1.0)
+
+	# Active focus ring (drawn beneath the glass body).
 	if is_active_focused and is_player():
-		var ring_rect := rect.grow(5.0)
-		draw_rect(ring_rect, Color(0.96, 0.62, 0.04), false, 3.5) # Amber #F59E0B
+		VisualThemeLib.draw_round_rect_outline(
+			self, rect.grow(4.0), radius + 4.0,
+			VisualThemeLib.with_alpha(COLOR_FOCUS, 0.85), 2.5
+		)
 
-	# 3. Tab Body background & 3px dark navy border
-	draw_rect(rect, body_col, true)
-	draw_rect(rect, border_col, false, 3.0)
+	# Glass tab body.
+	VisualThemeLib.draw_round_rect_gradient(self, rect, radius, body_top, body_bottom)
+	draw_line(
+		rect.position + Vector2(8.0, 2.0),
+		rect.end - Vector2(8.0, 2.0),
+		VisualThemeLib.HIGHLIGHT,
+		1.0,
+		true
+	)
 
-	# 4. Tab Header bar
-	var header_rect := Rect2(-tab_w * 0.5, -tab_h * 0.5, tab_w, 22.0)
-	draw_rect(header_rect, header_col, true)
-	draw_rect(header_rect, border_col, false, 2.0)
+	# Hover / focus accent border.
+	if is_mouse_hover and is_player() and not is_active_focused:
+		border_col = VisualThemeLib.with_alpha(COLOR_PLAYER, 0.85)
+	VisualThemeLib.draw_round_rect_outline(self, rect, radius, border_col, 1.6)
 
-	# 5. Favicon dot
-	var fav_col := Color(0.96, 0.62, 0.04) if (is_active_focused and is_player()) else (Color(1, 1, 1) if is_player() else (Color(1, 0.8, 0.8) if is_rival() else Color(0.6, 0.6, 0.6)))
-	draw_circle(Vector2(-tab_w * 0.5 + 11.0, -tab_h * 0.5 + 11.0), 4.5, fav_col)
-	draw_circle(Vector2(-tab_w * 0.5 + 11.0, -tab_h * 0.5 + 11.0), 4.5, border_col, false, 1.5)
+	# Header glass strip.
+	var header_rect := Rect2(
+		rect.position + Vector2(4.0, 4.0),
+		Vector2(rect.size.x - 8.0, 20.0)
+	)
+	VisualThemeLib.draw_round_rect(
+		self, header_rect, 7.0,
+		VisualThemeLib.with_alpha(accent, 0.22)
+	)
+	VisualThemeLib.draw_round_rect_outline(
+		self, header_rect, 7.0,
+		VisualThemeLib.with_alpha(accent, 0.35), 1.0
+	)
 
-	# 6. Tab Title string
-	var font := ThemeDB.fallback_font
-	var text_col := Color.WHITE if (faction != Faction.NEUTRAL) else Color(0.1, 0.15, 0.2)
-	draw_string(font, Vector2(-tab_w * 0.5 + 20.0, -tab_h * 0.5 + 15.0), tab_title, HORIZONTAL_ALIGNMENT_LEFT, 50, 10, text_col)
+	# Favicon dot with a tiny halo.
+	var favicon_pos := Vector2(-tab_w * 0.5 + 11.0, -tab_h * 0.5 + 14.0)
+	VisualThemeLib.draw_glow(
+		self, favicon_pos, 10.0,
+		VisualThemeLib.with_alpha(accent, 0.45), 6, 1.0
+	)
+	draw_circle(favicon_pos, 3.6, accent)
+	draw_circle(favicon_pos, 3.6, VisualThemeLib.BORDER_STRONG, false, 1.0, true)
 
-	# 7. Close button 'X' (only shown for player tabs)
+	# Tab title.
+	var font := VisualThemeLib.ui_text_font()
+	var text_col := VisualThemeLib.TEXT_PRIMARY if faction != Faction.NEUTRAL else VisualThemeLib.TEXT_SECONDARY
+	draw_string(
+		font,
+		Vector2(-tab_w * 0.5 + 20.0, -tab_h * 0.5 + 18.0),
+		tab_title,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		48,
+		10,
+		text_col
+	)
+
+	# Close button 'X' (only shown for player tabs).
 	if is_player():
-		var close_center := Vector2(tab_w * 0.5 - 11.0, -tab_h * 0.5 + 11.0)
-		var close_box := Rect2(close_center - Vector2(7, 7), Vector2(14, 14))
-		draw_rect(close_box, Color(0.94, 0.27, 0.27), true)
-		draw_rect(close_box, border_col, false, 1.5)
-		draw_line(close_center + Vector2(-3, -3), close_center + Vector2(3, 3), Color.WHITE, 2.0)
-		draw_line(close_center + Vector2(3, -3), close_center + Vector2(-3, 3), Color.WHITE, 2.0)
+		var close_center := Vector2(tab_w * 0.5 - 11.0, -tab_h * 0.5 + 14.0)
+		var close_box := Rect2(close_center - Vector2(7.0, 7.0), Vector2(14.0, 14.0))
+		VisualThemeLib.draw_round_rect(
+			self, close_box, 4.0,
+			VisualThemeLib.with_alpha(COLOR_RIVAL, 0.30)
+		)
+		VisualThemeLib.draw_round_rect_outline(
+			self, close_box, 4.0,
+			VisualThemeLib.with_alpha(COLOR_RIVAL, 0.75), 1.0
+		)
+		draw_line(close_center + Vector2(-3.0, -3.0), close_center + Vector2(3.0, 3.0), VisualThemeLib.TEXT_PRIMARY, 1.6, true)
+		draw_line(close_center + Vector2(3.0, -3.0), close_center + Vector2(-3.0, 3.0), VisualThemeLib.TEXT_PRIMARY, 1.6, true)
 
-	# 8. HP / Capture Progress Bar at the bottom of the tab
+	# HP / capture progress bar.
 	var hp_pct := clampf(current_hp / max_hp, 0.0, 1.0)
 	var hp_bg_rect := Rect2(-tab_w * 0.5 + 6.0, tab_h * 0.5 - 12.0, tab_w - 12.0, 7.0)
-	var hp_fill_rect := Rect2(-tab_w * 0.5 + 6.0, tab_h * 0.5 - 12.0, (tab_w - 12.0) * hp_pct, 7.0)
-	draw_rect(hp_bg_rect, Color(0.06, 0.09, 0.16), true)
-	var hp_col := Color(0.13, 0.77, 0.36) if hp_pct > 0.45 else (Color(0.96, 0.62, 0.04) if hp_pct > 0.2 else Color(0.94, 0.27, 0.27))
-	draw_rect(hp_fill_rect, hp_col, true)
-	draw_rect(hp_bg_rect, border_col, false, 1.5)
+	var hp_fill_rect := Rect2(hp_bg_rect.position, Vector2(hp_bg_rect.size.x * hp_pct, hp_bg_rect.size.y))
+	var hp_col := VisualThemeLib.GREEN if hp_pct > 0.45 else (VisualThemeLib.AMBER if hp_pct > 0.2 else COLOR_RIVAL)
+	VisualThemeLib.draw_round_rect(self, hp_bg_rect, 3.5, Color(0.02, 0.04, 0.08, 0.82))
+	if hp_fill_rect.size.x > 0.0:
+		VisualThemeLib.draw_round_rect(
+			self, hp_fill_rect, 3.5,
+			VisualThemeLib.with_alpha(hp_col, 0.88)
+		)
+	VisualThemeLib.draw_round_rect_outline(
+		self, hp_bg_rect, 3.5,
+		VisualThemeLib.with_alpha(accent, 0.35), 1.0
+	)
 
-	# 9. Inert downtime visual (3s relocation downtime)
+	# Inert downtime overlay (3s relocation downtime).
 	if is_inert():
-		var inert_overlay := Rect2(-tab_w * 0.5, -tab_h * 0.5, tab_w, tab_h)
-		draw_rect(inert_overlay, Color(0.06, 0.09, 0.16, 0.75), true)
-		draw_rect(inert_overlay, border_col, false, 3.0)
-		var inert_str := "INERT (%.1fs)" % inert_timer
-		draw_string(font, Vector2(-36, 4), inert_str, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.96, 0.62, 0.04))
+		VisualThemeLib.draw_round_rect(
+			self, rect, radius,
+			Color(0.02, 0.04, 0.08, 0.78)
+		)
+		VisualThemeLib.draw_round_rect_outline(
+			self, rect, radius,
+			VisualThemeLib.with_alpha(COLOR_FOCUS, 0.55), 1.5
+		)
+		draw_string(
+			font,
+			Vector2(-34.0, 4.0),
+			"INERT (%.1fs)" % inert_timer,
+			HORIZONTAL_ALIGNMENT_CENTER,
+			-1,
+			10,
+			COLOR_FOCUS
+		)

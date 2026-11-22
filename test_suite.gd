@@ -9,13 +9,30 @@ const EnemyScript = preload("res://scenes/battle/enemy/enemy.gd")
 
 var game_data_node: Node
 var battle_manager_node: Node
+var _tests_ran: bool = false
 
-func _init() -> void:
+# SceneTree nodes are not fully attached until the first process frame, so run
+# the suite then instead of _init()/_initialize().
+func _process(_delta: float) -> bool:
+	if _tests_ran:
+		return false
+	_tests_ran = true
+	_run_tests()
+	return false
+
+func _run_tests() -> void:
 	print("--- STARTING TAB-FOLD TACTICS TEST SUITE ---")
-	game_data_node = GameDataScript.new()
-	battle_manager_node = BattleManagerScript.new()
-	root.add_child(game_data_node)
-	root.add_child(battle_manager_node)
+	# Use the real autoloads so absolute-path lookups inside gameplay scripts
+	# resolve to the same instances the tests assert against.
+	game_data_node = root.get_node_or_null("GameData")
+	battle_manager_node = root.get_node_or_null("BattleManager")
+	if game_data_node == null:
+		game_data_node = GameDataScript.new()
+		root.add_child(game_data_node)
+	if battle_manager_node == null:
+		battle_manager_node = BattleManagerScript.new()
+		root.add_child(battle_manager_node)
+	_reset_game_data()
 	
 	test_game_data()
 	test_battle_manager()
@@ -26,9 +43,32 @@ func _init() -> void:
 	test_sacrifice_guardrails()
 	test_pin_rewards()
 	test_towers_and_enemies()
+	test_faction_ownership_guards()
+	test_no_friendly_fire_from_player_tower()
+	test_freed_target_safety()
 	
 	print("--- ALL TAB-FOLD TACTICS TESTS PASSED SUCCESSFULLY! ---")
 	quit(0)
+
+func _reset_game_data() -> void:
+	# Ignore any persisted progression so balance assertions stay deterministic.
+	if game_data_node == null:
+		return
+	game_data_node.set("upgrades", {
+		"drag_relocation": 0,
+		"refresh_rush": 0,
+		"active_focus": 0,
+		"sacrifice_shield": 0
+	})
+
+func _make_test_tab(tab_faction: TabBase.Faction, title: String, world_pos: Vector2) -> TabBase:
+	var tab_scene: PackedScene = preload("res://scenes/battle/tab/tab_base.tscn")
+	var tab: TabBase = tab_scene.instantiate() as TabBase
+	root.add_child(tab)
+	tab.set_faction(tab_faction)
+	tab.tab_title = title
+	tab.position = world_pos
+	return tab
 
 func test_game_data() -> void:
 	print("Testing GameData...")
@@ -236,3 +276,166 @@ func test_towers_and_enemies() -> void:
 	assert(enemy.max_hp >= 200.0, "Malware Brute should be heavy tank")
 	enemy.queue_free()
 	print("Towers and Enemies test passed!")
+
+func test_faction_ownership_guards() -> void:
+	print("Testing Faction Ownership Guards...")
+	battle_manager_node.start_match()
+
+	var rival_tab := _make_test_tab(TabBase.Faction.RIVAL, "Rival Tab", Vector2(320.0, 0.0))
+	var neutral_tab := _make_test_tab(TabBase.Faction.NEUTRAL, "Blank Tab", Vector2(560.0, 0.0))
+
+	# Seed a rival tower the same way RivalAI does; this is not a player purchase.
+	rival_tab.add_tower(TabTower.Tier.TIER_1)
+	var rival_tower_count_before: int = rival_tab.towers.size()
+	var coins_before: int = battle_manager_node.coins
+
+	# Every focus entry point must reject rival / neutral ownership.
+	rival_tab._request_active_focus()
+	battle_manager_node.request_tab_focus(rival_tab)
+	neutral_tab._request_active_focus()
+	battle_manager_node.request_tab_focus(neutral_tab)
+	battle_manager_node._apply_focused_tab(rival_tab)
+
+	assert(battle_manager_node.active_focused_tab != rival_tab, "Rival tab must never become focused")
+	assert(battle_manager_node.active_focused_tab != neutral_tab, "Neutral tab must never become focused")
+	assert(battle_manager_node.pending_focus_tab != rival_tab, "Rival tab must never be a pending focus")
+	assert(battle_manager_node.pending_focus_tab != neutral_tab, "Neutral tab must never be a pending focus")
+	assert(rival_tab.is_active_focused == false, "Rival tab must not be marked focused")
+	assert(neutral_tab.is_active_focused == false, "Neutral tab must not be marked focused")
+	rival_tab.set_focused(true)
+	assert(rival_tab.is_active_focused == false, "Direct set_focused(true) must reject a rival tab")
+
+	# Towers inherit ownership at spawn and follow the tab through capture.
+	var capture_tab := _make_test_tab(TabBase.Faction.PLAYER, "Capture Test", Vector2(800.0, 0.0))
+	capture_tab.add_tower(TabTower.Tier.TIER_1)
+	var capture_tower: TabTower = capture_tab.towers[0] as TabTower
+	assert(capture_tower.faction == "player", "Tower must inherit owner from its tab")
+	battle_manager_node.active_focused_tab = capture_tab
+	capture_tab.set_focused(true)
+	capture_tab.set_faction(TabBase.Faction.RIVAL)
+	assert(capture_tower.faction == "rival", "Tower must update faction when its tab is captured")
+	assert(capture_tab.is_active_focused == false, "Captured tab must lose focus")
+	assert(battle_manager_node.active_focused_tab != capture_tab, "Captured tab must not remain focused")
+
+	# Even a corrupted focus reference must not authorize a purchase or merge.
+	battle_manager_node.active_focused_tab = rival_tab
+	assert(battle_manager_node.can_build_tower_on(rival_tab) == false, "Cannot buy onto a rival tab")
+	assert(battle_manager_node.try_build_tower_on_focused_tab() == false, "Purchase must fail for rival focus")
+	assert(battle_manager_node.coins == coins_before, "Failed rival purchase must not spend coins")
+	assert(rival_tab.towers.size() == rival_tower_count_before, "Failed rival purchase must not add or merge towers")
+
+	battle_manager_node.active_focused_tab = null
+	assert(battle_manager_node.can_build_tower_on(null) == false, "Cannot buy with no focused tab")
+	assert(battle_manager_node.try_build_tower_on_focused_tab() == false, "Purchase must fail with no focus")
+	assert(battle_manager_node.coins == coins_before, "Failed no-focus purchase must not spend coins")
+
+	battle_manager_node.clear_focused_tab()
+	capture_tab.queue_free()
+	rival_tab.queue_free()
+	neutral_tab.queue_free()
+	print("Faction Ownership Guards test passed!")
+
+func test_freed_target_safety() -> void:
+	print("Testing Freed-Target Safety...")
+	var projectile_scene: PackedScene = preload("res://scenes/battle/tower/projectile.tscn")
+
+	# A target can be destroyed between the tower firing and the projectile land.
+	var ghost := Node2D.new()
+	root.add_child(ghost)
+	var proj = projectile_scene.instantiate()
+	root.add_child(proj)
+	proj.init_projectile(Vector2.ZERO, ghost, 50.0, "player")
+	root.remove_child(ghost)
+	ghost.free()
+	assert(not is_instance_valid(ghost), "Test ghost must be freed")
+	# Neither the frame update nor the hit handler may pass a freed object to a
+	# typed parameter or call take_damage on it.
+	proj._process(0.016)
+	proj._hit_target()
+	assert(proj.is_queued_for_deletion(), "Projectile with a dead target must fizzle out")
+
+	# Towers must also drop a target that died between frames.
+	var player_tab := _make_test_tab(TabBase.Faction.PLAYER, "My Tab", Vector2(0.0, 0.0))
+	player_tab.add_tower(TabTower.Tier.TIER_1)
+	var tower: TabTower = player_tab.towers[0] as TabTower
+	var dead_target := Node2D.new()
+	root.add_child(dead_target)
+	tower.target_tab = dead_target
+	root.remove_child(dead_target)
+	dead_target.free()
+	tower._process(0.016)
+	assert(tower.target_tab == null, "Tower must clear a freed target before aiming")
+
+	player_tab.queue_free()
+
+	# BattleManager must clear a focused tab that was destroyed, and query
+	# helpers must reject freed references without a type error.
+	battle_manager_node.start_match()
+	var doomed_tab := _make_test_tab(TabBase.Faction.PLAYER, "Doomed Tab", Vector2(120.0, 0.0))
+	battle_manager_node.active_focused_tab = doomed_tab
+	root.remove_child(doomed_tab)
+	doomed_tab.free()
+	assert(not is_instance_valid(doomed_tab), "Doomed focus tab must be freed")
+	assert(battle_manager_node.is_player_owned_tab(doomed_tab) == false, "Freed tab must not read as player-owned")
+	assert(battle_manager_node.can_build_tower_on(doomed_tab) == false, "Cannot build on a freed focus tab")
+	battle_manager_node._process(0.016)
+	assert(battle_manager_node.active_focused_tab == null, "BattleManager must clear a freed focused tab")
+
+	print("Freed-Target Safety test passed!")
+
+func test_no_friendly_fire_from_player_tower() -> void:
+	print("Testing Player Tower Friendly-Fire Prevention...")
+	battle_manager_node.start_match()
+
+	var player_tab := _make_test_tab(TabBase.Faction.PLAYER, "My Tab", Vector2(0.0, 0.0))
+	var friendly_tab := _make_test_tab(TabBase.Faction.PLAYER, "Tab #2", Vector2(60.0, 0.0))
+	var neutral_tab := _make_test_tab(TabBase.Faction.NEUTRAL, "Blank Tab", Vector2(0.0, 60.0))
+	var rival_tab := _make_test_tab(TabBase.Faction.RIVAL, "Rival Tab", Vector2(60.0, 60.0))
+
+	player_tab.add_tower(TabTower.Tier.TIER_1)
+	var player_tower: TabTower = player_tab.towers[0] as TabTower
+	player_tower.attack_range = 250.0
+	player_tower.global_position = player_tab.global_position
+	player_tower.sync_faction_from_owner()
+	assert(player_tower.faction == "player", "Tower must inherit player ownership from its tab")
+
+	# Repeated scans must only ever lock the rival tab, never friendly or neutral.
+	for _i in range(6):
+		player_tower.target_tab = null
+		player_tower._acquire_target()
+		assert(
+			player_tower.target_tab == null or player_tower.target_tab == rival_tab,
+			"Player tower must not target a friendly or neutral tab"
+		)
+
+	var friendly_hp_before: float = friendly_tab.current_hp
+	var neutral_hp_before: float = neutral_tab.current_hp
+
+	# Projectile hard guard.
+	var projectile_scene: PackedScene = preload("res://scenes/battle/tower/projectile.tscn")
+	var proj_friendly = projectile_scene.instantiate()
+	root.add_child(proj_friendly)
+	proj_friendly.init_projectile(Vector2.ZERO, friendly_tab, 50.0, "player")
+	proj_friendly._hit_target()
+	assert(friendly_tab.current_hp == friendly_hp_before, "Projectile must not damage a player tab")
+
+	var proj_neutral = projectile_scene.instantiate()
+	root.add_child(proj_neutral)
+	proj_neutral.init_projectile(Vector2.ZERO, neutral_tab, 50.0, "player")
+	proj_neutral._hit_target()
+	assert(neutral_tab.current_hp == neutral_hp_before, "Projectile must not damage a neutral tab")
+
+	# Firewall AoE hard filter.
+	player_tower.tower_type = TabTower.TowerType.FIREWALL
+	player_tower.base_damage = 50.0
+	player_tower.attack_range = 250.0
+	player_tower._execute_firewall_pulse()
+	assert(friendly_tab.current_hp == friendly_hp_before, "Firewall pulse must not damage a player tab")
+	assert(neutral_tab.current_hp == neutral_hp_before, "Firewall pulse must not damage a neutral tab")
+
+	battle_manager_node.clear_focused_tab()
+	player_tab.queue_free()
+	friendly_tab.queue_free()
+	neutral_tab.queue_free()
+	rival_tab.queue_free()
+	print("Player Tower Friendly-Fire Prevention test passed!")

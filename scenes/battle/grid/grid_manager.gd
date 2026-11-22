@@ -1,7 +1,7 @@
 class_name GridManager
 extends Node2D
 
-# GridManager: Oversees the 7x6 tactical board, tile occupancy,
+# GridManager: Oversees the 6x5 tactical board, tile occupancy,
 # Manhattan distance checks, drop validation, and L-Shape Triangulation detection.
 
 signal tab_relocated(tab: Node, from_pos: Vector2i, to_pos: Vector2i)
@@ -37,37 +37,64 @@ func _draw() -> void:
 		total_w + pad * 2.0,
 		total_h + header_h + pad * 2.0
 	)
-	var shadow_rect := Rect2(vp_rect.position + Vector2(3, 4), vp_rect.size)
-	
-	# Hard drop shadow
-	draw_rect(shadow_rect, Color(0.06, 0.09, 0.16, 1.0), true) # #0F172A
-	# Browser Viewport Background (#F8FAFC)
-	draw_rect(vp_rect, Color(0.97, 0.98, 0.99, 1.0), true) # #F8FAFC
-	# 3px dark navy/black border
-	draw_rect(vp_rect, Color(0.06, 0.09, 0.16, 1.0), false, 3.0)
-	
-	# Viewport Mini Toolbar Header
-	var header_rect := Rect2(vp_rect.position, Vector2(vp_rect.size.x, header_h))
-	draw_rect(header_rect, Color(0.89, 0.91, 0.94, 1.0), true) # #E2E8F0
-	draw_line(
-		Vector2(vp_rect.position.x, vp_rect.position.y + header_h),
-		Vector2(vp_rect.position.x + vp_rect.size.x, vp_rect.position.y + header_h),
-		Color(0.06, 0.09, 0.16, 1.0),
-		2.0
+
+	# Dark glass browser viewport with a soft layered shadow.
+	VisualThemeLib.draw_soft_shadow(self, vp_rect, 18.0, VisualThemeLib.SHADOW, 12.0, 6)
+	VisualThemeLib.draw_round_rect_gradient(
+		self,
+		vp_rect,
+		18.0,
+		VisualThemeLib.GLASS_FILL_HI,
+		VisualThemeLib.GLASS_FILL
 	)
-	
-	# Mini traffic-light dots
-	var dot_y := vp_rect.position.y + header_h * 0.5
-	draw_circle(Vector2(vp_rect.position.x + 14, dot_y), 4.5, Color(0.94, 0.27, 0.27))
-	draw_circle(Vector2(vp_rect.position.x + 28, dot_y), 4.5, Color(0.96, 0.62, 0.04))
-	draw_circle(Vector2(vp_rect.position.x + 42, dot_y), 4.5, Color(0.06, 0.73, 0.51))
-	
-	# Mini address pill
-	var pill_rect := Rect2(vp_rect.position.x + 58, vp_rect.position.y + 5, vp_rect.size.x - 72, header_h - 10)
-	draw_rect(pill_rect, Color(1, 1, 1), true)
-	draw_rect(pill_rect, Color(0.80, 0.84, 0.88), false, 1.5)
-	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(pill_rect.position.x + 8, pill_rect.position.y + 14), "🔒 https://tab-tactics.lan/tactical-viewport [6x5 Grid - 30 Tiles]", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.28, 0.33, 0.41))
+	VisualThemeLib.draw_round_rect_outline(self, vp_rect, 18.0, VisualThemeLib.BORDER_SOFT, 1.5)
+	draw_line(
+		vp_rect.position + Vector2(18.0, 2.0),
+		vp_rect.end - Vector2(18.0, 2.0),
+		VisualThemeLib.HIGHLIGHT,
+		1.0,
+		true
+	)
+
+	# Glass toolbar header.
+	var header_rect := Rect2(
+		vp_rect.position + Vector2(6.0, 6.0),
+		Vector2(vp_rect.size.x - 12.0, header_h - 6.0)
+	)
+	VisualThemeLib.draw_round_rect(self, header_rect, 12.0, VisualThemeLib.BG_PANEL_LIGHT)
+	VisualThemeLib.draw_round_rect_outline(self, header_rect, 12.0, VisualThemeLib.BORDER_SOFT, 1.0)
+	draw_line(
+		Vector2(vp_rect.position.x + 18.0, vp_rect.position.y + header_h),
+		Vector2(vp_rect.end.x - 18.0, vp_rect.position.y + header_h),
+		VisualThemeLib.BORDER_SOFT,
+		1.0,
+		true
+	)
+
+	# Muted traffic dots.
+	var dot_y := header_rect.position.y + header_rect.size.y * 0.5
+	draw_circle(header_rect.position + Vector2(16.0, dot_y - header_rect.position.y), 4.0, VisualThemeLib.with_alpha(VisualThemeLib.PINK, 0.75))
+	draw_circle(header_rect.position + Vector2(30.0, dot_y - header_rect.position.y), 4.0, VisualThemeLib.with_alpha(VisualThemeLib.AMBER, 0.75))
+	draw_circle(header_rect.position + Vector2(44.0, dot_y - header_rect.position.y), 4.0, VisualThemeLib.with_alpha(VisualThemeLib.GREEN, 0.75))
+
+	# Dark address pill with monospace status text.
+	var pill_rect := Rect2(
+		header_rect.position.x + 60.0,
+		header_rect.position.y + 5.0,
+		header_rect.size.x - 72.0,
+		header_rect.size.y - 10.0
+	)
+	VisualThemeLib.draw_round_rect(self, pill_rect, 8.0, Color(0.035, 0.055, 0.10, 0.78))
+	VisualThemeLib.draw_round_rect_outline(self, pill_rect, 8.0, VisualThemeLib.BORDER_SOFT, 1.0)
+	draw_string(
+		VisualThemeLib.mono_text_font(),
+		Vector2(pill_rect.position.x + 10.0, pill_rect.position.y + 14.0),
+		"SECURE  tab-tactics.lan/tactical-viewport  [6x5 GRID / 30 TILES]",
+		HORIZONTAL_ALIGNMENT_LEFT,
+		-1,
+		10,
+		VisualThemeLib.TEXT_SECONDARY
+	)
 
 func _generate_grid() -> void:
 	for y in range(GRID_ROWS):

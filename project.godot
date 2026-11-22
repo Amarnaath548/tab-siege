@@ -17,6 +17,7 @@ config/icon="res://icon.svg"
 
 [autoload]
 
+VisualTheme="*res://scripts/visual_theme.gd"
 GameData="*res://scripts/game_data.gd"
 BattleManager="*res://scripts/battle_manager.gd"
 AudioSynth="*res://scripts/audio_synth.gd"

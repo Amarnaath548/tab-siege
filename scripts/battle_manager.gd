@@ -15,6 +15,7 @@ signal match_ended(victory: bool, reason: String)
 
 const BASE_MATCH_DURATION: float = 180.0 # 3 minutes
 const TRIANGULATION_TARGET_TIME: float = 30.0 # 30 seconds hold
+const TOWER_COST: int = 20
 
 var is_match_active: bool = false
 var match_time_remaining: float = BASE_MATCH_DURATION
@@ -42,6 +43,13 @@ func _process(delta: float) -> void:
 	if not is_match_active:
 		return
 
+	# Tabs can be destroyed or captured mid-match; drop stale focus references
+	# before they reach any typed helper or the HUD.
+	if active_focused_tab != null and not is_instance_valid(active_focused_tab):
+		clear_focused_tab()
+	if pending_focus_tab != null and not is_instance_valid(pending_focus_tab):
+		pending_focus_tab = null
+
 	# Tick match countdown timer (3 minutes)
 	match_time_remaining = maxf(0.0, match_time_remaining - delta)
 	match_time_updated.emit(match_time_remaining)
@@ -60,7 +68,7 @@ func _process(delta: float) -> void:
 	coin_tick_accumulator += delta
 	if coin_tick_accumulator >= COIN_TICK_INTERVAL:
 		coin_tick_accumulator -= COIN_TICK_INTERVAL
-		if active_focused_tab != null and is_instance_valid(active_focused_tab):
+		if active_focused_tab != null and is_player_owned_tab(active_focused_tab):
 			var boost_mult: float = 1.5
 			var gd = _get_game_data()
 			if gd:
@@ -114,7 +122,7 @@ func start_match() -> void:
 func record_player_tab_lost() -> void:
 	tabs_lost_this_match += 1
 
-func can_sacrifice_tab(tab: Node, grid: Node = null) -> bool:
+func can_sacrifice_tab(tab: Variant, grid: Node = null) -> bool:
 	if not is_instance_valid(tab) or tab.is_queued_for_deletion():
 		return false
 	# Disabled if player has <= 1 tab
@@ -143,7 +151,7 @@ func can_sacrifice_tab(tab: Node, grid: Node = null) -> bool:
 			return false
 	return true
 
-func find_best_sacrifice_shield_target(source_tab: Node, adjacent_tabs: Array) -> Node:
+func find_best_sacrifice_shield_target(source_tab: Variant, adjacent_tabs: Array) -> Node:
 	if adjacent_tabs.is_empty():
 		return null
 	# Prioritizes shielding an L-shape tab
@@ -168,8 +176,39 @@ func spend_coins(amount: int) -> bool:
 		return true
 	return false
 
-func request_tab_focus(tab: Node) -> void:
+func is_player_owned_tab(tab: Variant) -> bool:
+	if not is_instance_valid(tab) or tab.is_queued_for_deletion():
+		return false
+	if not tab.has_method("owner_faction") or not tab.has_method("is_player"):
+		return false
+	return String(tab.owner_faction()) == "player" and bool(tab.is_player())
+
+func can_build_tower_on(tab: Variant) -> bool:
+	return (
+		is_match_active
+		and is_player_owned_tab(tab)
+		and tab.has_method("add_tower")
+		and coins >= TOWER_COST
+	)
+
+func try_build_tower_on_focused_tab() -> bool:
+	if not can_build_tower_on(active_focused_tab):
+		return false
+	if not spend_coins(TOWER_COST):
+		return false
+	active_focused_tab.add_tower(TabTower.Tier.TIER_1)
+	return true
+
+func request_tab_focus(tab: Variant) -> void:
+	if tab == null:
+		clear_focused_tab()
+		return
 	if not is_match_active:
+		return
+	if not is_player_owned_tab(tab):
+		# Rival and Neutral tabs must never become the focused tab.
+		if active_focused_tab == tab:
+			clear_focused_tab()
 		return
 	if tab == active_focused_tab:
 		return
@@ -183,7 +222,13 @@ func request_tab_focus(tab: Node) -> void:
 	if synth:
 		synth.play_focus_switch()
 
-func _apply_focused_tab(tab: Node) -> void:
+func _apply_focused_tab(tab: Variant) -> void:
+	if tab != null and (not is_instance_valid(tab) or not is_player_owned_tab(tab)):
+		# Ownership can change during the 1s transition (e.g. capture); abort.
+		if active_focused_tab == tab:
+			clear_focused_tab()
+		return
+
 	if active_focused_tab != null and is_instance_valid(active_focused_tab):
 		if active_focused_tab.has_method("set_focused"):
 			active_focused_tab.set_focused(false)

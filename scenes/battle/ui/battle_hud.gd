@@ -1,13 +1,10 @@
 class_name BattleHUD
 extends CanvasLayer
 
-# BattleHUD: Vibrant, tactile Flat-Vector Browser UI aesthetic
-# Top Bar: Real browser tab strip + macOS traffic-light dots + Chrome-blue active tab pill
-#          + Alert-Red rival tab pills + White rounded URL bar + Centered bold timer
-#          + Blue-vs-Red tug-of-war / L-Hold progress bar
-# Bottom Dock: Dark slate-blue dock (#1E3A5F) + Gold Coin badge + Visual Merge Units indicator
-#              + 3 chunky tactile ability buttons (Active Focus, Cursor Strike, Refresh Rush)
-#              + Win/Atlas progress pips + Bright green Bookmark Atlas button
+# BattleHUD: dark glassmorphic browser chrome.
+# Top: cyan player pill, crimson rival pills, rounded URL bar, monospace
+# countdown with a pulsing colon, and pill-shaped tug-of-war / L-hold bars.
+# Bottom: glass control dock with accent-glow action buttons and offset coin popups.
 
 signal build_tower_requested()
 signal player_strike_requested()
@@ -22,14 +19,21 @@ var tutorial_label: Label
 var tutorial_skip_btn: Button
 var tutorial_container: PanelContainer
 
-# Top Chrome HUD references
+# Top chrome HUD references
 @onready var timer_label: Label = $TopChrome/URLBar/CenterHBox/TimerLabel
+@onready var coin_badge: PanelContainer = $BottomDock/HBox/CoinBadge
 @onready var coins_label: Label = $BottomDock/HBox/CoinBadge/CoinsLabel
 @onready var refresh_label: Label = $BottomDock/HBox/RefreshRushBtn/BtnLabel
 @onready var focus_label: Label = $TopChrome/TabStrip/ActiveTabPill/HBox/TabNameLabel
 @onready var hold_container: Control = $TopChrome/URLBar/CenterHBox/HoldContainer
 @onready var hold_bar: ProgressBar = $TopChrome/URLBar/CenterHBox/HoldContainer/HoldBar
 @onready var hold_label: Label = $TopChrome/URLBar/CenterHBox/HoldContainer/HoldLabel
+
+# Panels
+@onready var top_chrome: Panel = $TopChrome
+@onready var bottom_dock: Panel = $BottomDock
+@onready var address_pill: PanelContainer = $TopChrome/URLBar/CenterHBox/AddressPill
+@onready var end_panel: Panel = $EndModal/Panel
 
 # Active & Rival tab pill references
 @onready var active_tab_pill: PanelContainer = $TopChrome/TabStrip/ActiveTabPill
@@ -48,6 +52,13 @@ var tutorial_container: PanelContainer
 @onready var refresh_btn: Button = $BottomDock/HBox/RefreshRushBtn
 @onready var atlas_dock_btn: Button = $BottomDock/HBox/AtlasBtn
 @onready var merge_indicator: PanelContainer = $BottomDock/HBox/MergeIndicator
+@onready var merge_label: Label = $BottomDock/HBox/MergeIndicator/MergeLabel
+@onready var tower_preview: PanelContainer = $BottomDock/HBox/TowerPreview
+@onready var tower_preview_icons: Array[TextureRect] = [
+	$BottomDock/HBox/TowerPreview/Icons/AdBlockerIcon,
+	$BottomDock/HBox/TowerPreview/Icons/FirewallIcon,
+	$BottomDock/HBox/TowerPreview/Icons/CacheIcon
+]
 @onready var pips_container: HBoxContainer = $BottomDock/HBox/PipsContainer
 
 # End Match Modal
@@ -58,11 +69,20 @@ var tutorial_container: PanelContainer
 @onready var atlas_btn: Button = $EndModal/Panel/VBox/BtnHBox/AtlasBtn
 @onready var retry_btn: Button = $EndModal/Panel/VBox/BtnHBox/RetryBtn
 
+var _prev_coins: int = -1
+var _timer_seconds: float = 180.0
+var _timer_pulse_time: float = 0.0
+var _timer_colon_visible: bool = true
+var _tower_preview_refresh: float = 0.0
+
 func _ready() -> void:
 	end_modal.visible = false
 	hold_container.visible = false
 	setup_tutorial_ui()
+	_apply_glass_chrome()
 	_apply_tactile_styles()
+	_apply_fonts()
+	_setup_tower_preview()
 
 	var bm = get_node_or_null("/root/BattleManager")
 	if bm:
@@ -83,41 +103,267 @@ func _ready() -> void:
 	retry_btn.pressed.connect(func(): restart_requested.emit())
 
 	_update_pips()
+	_refresh_timer_text()
+	_update_build_button_state()
+	_update_tower_preview()
+
+func _process(delta: float) -> void:
+	_tower_preview_refresh -= delta
+	if _tower_preview_refresh <= 0.0:
+		_tower_preview_refresh = 0.2
+		_update_tower_preview()
+
+	_timer_pulse_time += delta
+	var show_colon := fmod(_timer_pulse_time, 1.0) < 0.58
+	if show_colon != _timer_colon_visible:
+		_timer_colon_visible = show_colon
+		_refresh_timer_text()
+
+func _apply_glass_chrome() -> void:
+	top_chrome.add_theme_stylebox_override(
+		"panel",
+		VisualThemeLib.glass_stylebox(
+			VisualThemeLib.with_alpha(VisualThemeLib.BG_PANEL, 0.96),
+			VisualThemeLib.with_alpha(VisualThemeLib.CYAN, 0.24), 10, 1
+		)
+	)
+	bottom_dock.add_theme_stylebox_override(
+		"panel",
+		VisualThemeLib.glass_stylebox(
+			VisualThemeLib.with_alpha(VisualThemeLib.BG_PANEL, 0.96),
+			VisualThemeLib.with_alpha(VisualThemeLib.BORDER_STRONG, 0.28), 10, 1
+		)
+	)
+	end_panel.add_theme_stylebox_override(
+		"panel",
+		VisualThemeLib.glass_stylebox(
+			VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL_HI, 0.98),
+			VisualThemeLib.with_alpha(VisualThemeLib.BORDER_STRONG, 0.45), 12, 1
+		)
+	)
+
+	active_tab_pill.add_theme_stylebox_override("panel", _pill_style(VisualThemeLib.CYAN))
+	rival_pill_1.add_theme_stylebox_override("panel", _pill_style(VisualThemeLib.PINK))
+	rival_pill_2.add_theme_stylebox_override("panel", _pill_style(VisualThemeLib.PINK))
+
+	var url_style := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL, 0.90),
+		VisualThemeLib.with_alpha(VisualThemeLib.BORDER_SOFT, 0.40), 10, 1
+	)
+	url_style.content_margin_left = 14.0
+	url_style.content_margin_top = 4.0
+	url_style.content_margin_right = 14.0
+	url_style.content_margin_bottom = 4.0
+	address_pill.add_theme_stylebox_override("panel", url_style)
+
+	coin_badge_style()
+	merge_indicator.add_theme_stylebox_override(
+		"panel",
+		VisualThemeLib.glass_stylebox(
+			VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL, 0.86),
+			VisualThemeLib.with_alpha(VisualThemeLib.BORDER_SOFT, 0.36), 10, 1
+		)
+	)
+
+	_style_progress_bar(active_tab_hp_bar, VisualThemeLib.CYAN, VisualThemeLib.GLASS_FILL)
+	_style_progress_bar(tug_bar, VisualThemeLib.CYAN, VisualThemeLib.PINK)
+	_style_progress_bar(hold_bar, VisualThemeLib.AMBER, VisualThemeLib.BG_DEEP)
+
+func coin_badge_style() -> void:
+	var badge := get_node_or_null("BottomDock/HBox/CoinBadge") as PanelContainer
+	if badge == null:
+		return
+	var sb := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(VisualThemeLib.AMBER, 0.18),
+		VisualThemeLib.with_alpha(VisualThemeLib.AMBER, 0.68), 10, 1
+	)
+	sb.shadow_color = VisualThemeLib.with_alpha(VisualThemeLib.AMBER, 0.22)
+	badge.add_theme_stylebox_override("panel", sb)
+
+func _pill_style(accent: Color) -> StyleBoxFlat:
+	var sb := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(accent, 0.24),
+		VisualThemeLib.with_alpha(accent, 0.82), 10, 1
+	)
+	sb.content_margin_left = 10.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_bottom = 4.0
+	sb.shadow_color = VisualThemeLib.with_alpha(accent, 0.22)
+	sb.shadow_offset = Vector2(0.0, 4.0)
+	sb.shadow_size = 8
+	return sb
+
+func _style_progress_bar(bar: ProgressBar, fill_col: Color, bg_col: Color) -> void:
+	if bar == null:
+		return
+	var bg := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(bg_col, 0.70),
+		VisualThemeLib.with_alpha(fill_col, 0.28), 10, 1
+	)
+	bg.content_margin_left = 0.0
+	bg.content_margin_top = 0.0
+	bg.content_margin_right = 0.0
+	bg.content_margin_bottom = 0.0
+	bg.shadow_size = 0
+
+	var fill := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(fill_col, 0.90),
+		VisualThemeLib.with_alpha(fill_col, 0.98), 10, 0
+	)
+	fill.content_margin_left = 0.0
+	fill.content_margin_top = 0.0
+	fill.content_margin_right = 0.0
+	fill.content_margin_bottom = 0.0
+	fill.shadow_size = 0
+
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
 
 func _apply_tactile_styles() -> void:
-	# Style buttons with 3px dark navy border and hard drop shadow (Vector2(3, 4))
-	_style_button(buy_tower_btn, Color(0.2, 0.7, 0.4), Color(0.15, 0.58, 0.33)) # Green
-	_style_button(strike_btn, Color(0.94, 0.27, 0.27), Color(0.80, 0.18, 0.18)) # Red
-	_style_button(focus_btn, Color(0.06, 0.71, 0.83), Color(0.04, 0.58, 0.68)) # Cyan
-	_style_button(refresh_btn, Color(0.13, 0.77, 0.36), Color(0.09, 0.62, 0.28)) # Green
-	_style_button(atlas_dock_btn, Color(0.13, 0.77, 0.36), Color(0.09, 0.62, 0.28)) # Emerald
+	_style_button(buy_tower_btn, VisualThemeLib.GREEN)
+	_style_button(focus_btn, VisualThemeLib.CYAN)
+	_style_button(strike_btn, VisualThemeLib.PINK)
+	_style_button(refresh_btn, VisualThemeLib.BLUE)
+	_style_button(atlas_dock_btn, VisualThemeLib.GREEN)
+	_style_button(atlas_btn, VisualThemeLib.GREEN)
+	_style_button(retry_btn, VisualThemeLib.CYAN)
+	_style_button(active_tab_close_btn, VisualThemeLib.PINK)
 
-func _style_button(btn: Button, normal_col: Color, hover_col: Color) -> void:
+	for path in [
+		"TopChrome/URLBar/CenterHBox/NavIcons/BackBtn",
+		"TopChrome/URLBar/CenterHBox/NavIcons/ForwardBtn",
+		"TopChrome/URLBar/CenterHBox/NavIcons/ReloadBtn"
+	]:
+		var btn := get_node_or_null(path) as Button
+		if btn != null:
+			_style_button(btn, VisualThemeLib.BLUE)
+
+	if tutorial_skip_btn != null:
+		_style_button(tutorial_skip_btn, VisualThemeLib.TEXT_SECONDARY)
+
+func _style_button(btn: Button, accent: Color) -> void:
 	if btn == null:
 		return
-	var style_normal := StyleBoxFlat.new()
-	style_normal.bg_color = normal_col
-	style_normal.border_width_left = 3
-	style_normal.border_width_top = 3
-	style_normal.border_width_right = 3
-	style_normal.border_width_bottom = 3
-	style_normal.border_color = Color(0.06, 0.09, 0.16) # #0F172A
-	style_normal.corner_radius_top_left = 6
-	style_normal.corner_radius_top_right = 6
-	style_normal.corner_radius_bottom_left = 6
-	style_normal.corner_radius_bottom_right = 6
-	style_normal.shadow_size = 0
-	style_normal.shadow_offset = Vector2(3, 4)
-	style_normal.shadow_color = Color(0.06, 0.09, 0.16)
-	btn.add_theme_stylebox_override("normal", style_normal)
 
-	var style_hover := style_normal.duplicate() as StyleBoxFlat
-	style_hover.bg_color = hover_col
-	btn.add_theme_stylebox_override("hover", style_hover)
+	var normal := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(accent, 0.18),
+		VisualThemeLib.with_alpha(accent, 0.66), 10, 1
+	)
+	normal.content_margin_left = 12.0
+	normal.content_margin_right = 12.0
+	normal.content_margin_top = 6.0
+	normal.content_margin_bottom = 6.0
+	normal.shadow_color = VisualThemeLib.with_alpha(accent, 0.20)
+	normal.shadow_offset = Vector2(0.0, 5.0)
+	normal.shadow_size = 8
 
-	var style_pressed := style_normal.duplicate() as StyleBoxFlat
-	style_pressed.shadow_offset = Vector2(1, 1)
-	btn.add_theme_stylebox_override("pressed", style_pressed)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = VisualThemeLib.with_alpha(accent, 0.32)
+	hover.border_color = VisualThemeLib.with_alpha(accent, 0.98)
+	hover.shadow_color = VisualThemeLib.with_alpha(accent, 0.38)
+	hover.shadow_offset = Vector2(0.0, 7.0)
+	hover.shadow_size = 12
+
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = VisualThemeLib.with_alpha(accent, 0.44)
+	pressed.shadow_offset = Vector2(0.0, 2.0)
+	pressed.shadow_size = 4
+
+	var disabled := normal.duplicate() as StyleBoxFlat
+	disabled.bg_color = Color(0.10, 0.13, 0.20, 0.72)
+	disabled.border_color = VisualThemeLib.with_alpha(VisualThemeLib.TEXT_MUTED, 0.30)
+	disabled.shadow_size = 0
+
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("disabled", disabled)
+	btn.add_theme_font_override("font", VisualThemeLib.ui_text_font())
+	btn.add_theme_color_override("font_color", VisualThemeLib.TEXT_PRIMARY)
+	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	btn.add_theme_color_override("font_disabled_color", VisualThemeLib.TEXT_MUTED)
+
+	btn.mouse_entered.connect(func(): _on_button_hover(btn, accent, true))
+	btn.mouse_exited.connect(func(): _on_button_hover(btn, accent, false))
+
+func _on_button_hover(btn: Button, _accent: Color, hovering: bool) -> void:
+	if not is_instance_valid(btn) or btn.disabled:
+		return
+	btn.pivot_offset = btn.size * 0.5
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(btn, "scale", Vector2(1.025, 1.025) if hovering else Vector2.ONE, 0.12)
+	tw.tween_property(
+		btn, "modulate",
+		Color.WHITE if hovering else Color(0.94, 0.97, 1.0, 1.0),
+		0.12
+	)
+
+func _apply_fonts() -> void:
+	timer_label.add_theme_font_override("font", VisualThemeLib.mono_text_font())
+	timer_label.add_theme_font_size_override("font_size", 22)
+	for label in [focus_label, coins_label, hold_label, refresh_label, merge_label]:
+		if label != null:
+			label.add_theme_font_override("font", VisualThemeLib.ui_text_font())
+
+# Bottom dock preview: all three tower type icons stay visible, with the
+# tier-appropriate one highlighted for the focused tab's current loadout.
+func _setup_tower_preview() -> void:
+	if tower_preview == null:
+		return
+	tower_preview.add_theme_stylebox_override(
+		"panel",
+		VisualThemeLib.glass_stylebox(
+			VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL, 0.86),
+			VisualThemeLib.with_alpha(VisualThemeLib.BORDER_SOFT, 0.36), 10, 1
+		)
+	)
+
+	var paths := [
+		TabTower.type_icon_path(TabTower.TowerType.AD_BLOCKER),
+		TabTower.type_icon_path(TabTower.TowerType.FIREWALL),
+		TabTower.type_icon_path(TabTower.TowerType.CACHE_CANNON)
+	]
+	for i in range(tower_preview_icons.size()):
+		var rect := tower_preview_icons[i]
+		if rect == null or i >= paths.size():
+			continue
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		var path: String = paths[i]
+		if path != "" and ResourceLoader.exists(path):
+			rect.texture = load(path) as Texture2D
+
+func _update_tower_preview() -> void:
+	if tower_preview_icons.is_empty():
+		return
+
+	var active_type: int = TabTower.TowerType.AD_BLOCKER
+	var bm = get_node_or_null("/root/BattleManager")
+	# Never assign a possibly-freed focus reference into a typed Node variable.
+	var focused_tab = null
+	if bm != null and is_instance_valid(bm.active_focused_tab):
+		focused_tab = bm.active_focused_tab
+	if focused_tab != null and "towers" in focused_tab:
+		var best_tier := -1
+		for t in focused_tab.towers:
+			if is_instance_valid(t) and int(t.tier) > best_tier:
+				best_tier = int(t.tier)
+				active_type = int(t.tower_type)
+
+	for i in range(tower_preview_icons.size()):
+		var rect := tower_preview_icons[i]
+		if rect == null:
+			continue
+		rect.modulate = Color.WHITE if i == active_type else Color(0.42, 0.50, 0.62, 0.55)
+
+func _refresh_timer_text() -> void:
+	var mins := int(_timer_seconds / 60.0)
+	var secs := int(_timer_seconds) % 60
+	var separator := ":" if _timer_colon_visible else "·"
+	timer_label.text = "%02d%s%02d" % [mins, separator, secs]
 
 func _update_pips() -> void:
 	if pips_container == null:
@@ -130,21 +376,18 @@ func _update_pips() -> void:
 		if pip:
 			if i < (wins % 3) or wins > 0:
 				pip.text = "★"
-				pip.add_theme_color_override("font_color", Color(0.96, 0.62, 0.04))
+				pip.add_theme_color_override("font_color", VisualThemeLib.AMBER)
 			else:
 				pip.text = "☆"
-				pip.add_theme_color_override("font_color", Color(0.45, 0.55, 0.65))
+				pip.add_theme_color_override("font_color", VisualThemeLib.TEXT_MUTED)
 
 func _on_time_updated(seconds_left: float) -> void:
-	var mins := int(seconds_left) / 60
-	var secs := int(seconds_left) % 60
-	timer_label.text = "%02d:%02d" % [mins, secs]
+	_timer_seconds = seconds_left
 	if seconds_left < 30.0:
-		timer_label.add_theme_color_override("font_color", Color(0.94, 0.27, 0.27))
+		timer_label.add_theme_color_override("font_color", VisualThemeLib.PINK)
 	else:
-		timer_label.add_theme_color_override("font_color", Color(0.06, 0.09, 0.16))
-	
-	# Update Blue-vs-Red tug of war balance
+		timer_label.add_theme_color_override("font_color", VisualThemeLib.TEXT_PRIMARY)
+	_refresh_timer_text()
 	_update_tug_of_war()
 
 func _update_tug_of_war() -> void:
@@ -162,28 +405,30 @@ func _update_tug_of_war() -> void:
 		tug_bar.max_value = float(total)
 		tug_bar.value = float(player_count)
 
-var _prev_coins: int = -1
-
 func _on_coins_changed(new_amount: int) -> void:
 	if _prev_coins >= 0 and new_amount > _prev_coins:
 		_show_floating_coins(new_amount - _prev_coins)
 	_prev_coins = new_amount
 	coins_label.text = "$%d Coins" % new_amount
-	buy_tower_btn.disabled = new_amount < 20
+	_update_build_button_state()
 	strike_btn.disabled = new_amount < 15
 
 func _show_floating_coins(amount: int) -> void:
 	var label := Label.new()
 	label.text = "+$%d" % amount
-	label.add_theme_color_override("font_color", Color(0.96, 0.62, 0.04))
+	label.add_theme_font_override("font", VisualThemeLib.ui_text_font())
+	label.add_theme_color_override("font_color", VisualThemeLib.AMBER)
 	label.add_theme_font_size_override("font_size", 16)
-	label.position = coins_label.global_position + Vector2(10, -24)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Float up from above the coin pill so it never masks the balance or merge panel.
+	label.position = coin_badge.global_position + Vector2(32.0, -22.0)
 	label.z_index = 100
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(label)
 
 	var tween := create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(label, "position:y", label.position.y - 25.0, 0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "position:y", label.position.y - 24.0, 0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tween.tween_property(label, "modulate:a", 0.0, 0.8).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tween.chain().tween_callback(label.queue_free)
 
@@ -192,6 +437,8 @@ func _on_refresh_charges_changed(remaining: int, max_c: int) -> void:
 	refresh_btn.disabled = remaining <= 0
 
 func _on_focus_changed(focused_tab: Node) -> void:
+	_update_build_button_state()
+	_update_tower_preview()
 	if focused_tab != null and is_instance_valid(focused_tab):
 		var title: String = focused_tab.tab_title if "tab_title" in focused_tab else "My Tab"
 		focus_label.text = title
@@ -213,6 +460,7 @@ func _on_triangulation_updated(current: float, target: float) -> void:
 func _on_match_ended(victory: bool, reason: String) -> void:
 	hide_tutorial()
 	end_modal.visible = true
+	_update_build_button_state()
 	var synth = get_node_or_null("/root/AudioSynth")
 	var bm = get_node_or_null("/root/BattleManager")
 	var pins_earned := 1
@@ -220,9 +468,9 @@ func _on_match_ended(victory: bool, reason: String) -> void:
 		if synth and synth.has_method("play_victory"):
 			synth.play_victory()
 		result_title.text = "VICTORY! TAB BAR TRIANGULATED"
-		result_title.add_theme_color_override("font_color", Color(0.13, 0.77, 0.36))
+		result_title.add_theme_color_override("font_color", VisualThemeLib.GREEN)
 		result_desc.text = reason
-		
+
 		# Pin rewards: 1 base + 1 for zero tabs lost + 1 for winning under 2:00
 		if bm and bm.tabs_lost_this_match == 0:
 			pins_earned += 1
@@ -234,16 +482,25 @@ func _on_match_ended(victory: bool, reason: String) -> void:
 		if synth and synth.has_method("play_defeat"):
 			synth.play_defeat()
 		result_title.text = "DEFEAT"
-		result_title.add_theme_color_override("font_color", Color(0.94, 0.27, 0.27))
+		result_title.add_theme_color_override("font_color", VisualThemeLib.PINK)
 		result_desc.text = reason
 		pins_earned_label.text = "0 PINS EARNED"
-	
+
 	_update_pips()
+
+func _update_build_button_state() -> void:
+	var bm = get_node_or_null("/root/BattleManager")
+	if bm == null:
+		buy_tower_btn.disabled = true
+		return
+	buy_tower_btn.disabled = not bm.can_build_tower_on(bm.active_focused_tab)
 
 func _on_buy_tower_pressed() -> void:
 	var bm = get_node_or_null("/root/BattleManager")
-	if bm and bm.spend_coins(20):
-		build_tower_requested.emit()
+	if bm == null or not bm.try_build_tower_on_focused_tab():
+		return
+	_update_tower_preview()
+	build_tower_requested.emit()
 
 func _on_strike_pressed() -> void:
 	var bm = get_node_or_null("/root/BattleManager")
@@ -284,41 +541,25 @@ func setup_tutorial_ui() -> void:
 	tutorial_highlight = Panel.new()
 	tutorial_highlight.name = "TutorialHighlight"
 	tutorial_highlight.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var h_style := StyleBoxFlat.new()
+	var h_style := VisualThemeLib.glass_stylebox(
+		Color(0, 0, 0, 0), VisualThemeLib.AMBER, 10, 2
+	)
 	h_style.draw_center = false
-	h_style.border_width_left = 3
-	h_style.border_width_right = 3
-	h_style.border_width_top = 3
-	h_style.border_width_bottom = 3
-	h_style.border_color = Color(0.96, 0.62, 0.04) # #F59E0B
-	h_style.corner_radius_top_left = 6
-	h_style.corner_radius_top_right = 6
-	h_style.corner_radius_bottom_left = 6
-	h_style.corner_radius_bottom_right = 6
+	h_style.shadow_size = 0
 	tutorial_highlight.add_theme_stylebox_override("panel", h_style)
 	tutorial_highlight.visible = false
 	add_child(tutorial_highlight)
 
 	tutorial_container = PanelContainer.new()
 	tutorial_container.name = "TutorialContainer"
-	var c_style := StyleBoxFlat.new()
-	c_style.bg_color = Color(0.97, 0.98, 0.99)
-	c_style.border_width_left = 3
-	c_style.border_width_right = 3
-	c_style.border_width_top = 3
-	c_style.border_width_bottom = 3
-	c_style.border_color = Color(0.06, 0.09, 0.16)
-	c_style.corner_radius_top_left = 8
-	c_style.corner_radius_top_right = 8
-	c_style.corner_radius_bottom_left = 8
-	c_style.corner_radius_bottom_right = 8
-	c_style.shadow_size = 0
-	c_style.shadow_offset = Vector2(3, 4)
-	c_style.shadow_color = Color(0.06, 0.09, 0.16)
-	c_style.content_margin_left = 14
-	c_style.content_margin_right = 14
-	c_style.content_margin_top = 6
-	c_style.content_margin_bottom = 6
+	var c_style := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL_HI, 0.98),
+		VisualThemeLib.with_alpha(VisualThemeLib.AMBER, 0.70), 10, 1
+	)
+	c_style.content_margin_left = 14.0
+	c_style.content_margin_right = 14.0
+	c_style.content_margin_top = 6.0
+	c_style.content_margin_bottom = 6.0
 	tutorial_container.add_theme_stylebox_override("panel", c_style)
 	tutorial_container.visible = false
 	add_child(tutorial_container)
@@ -329,8 +570,9 @@ func setup_tutorial_ui() -> void:
 
 	tutorial_label = Label.new()
 	tutorial_label.name = "TutorialLabel"
+	tutorial_label.add_theme_font_override("font", VisualThemeLib.ui_text_font())
 	tutorial_label.add_theme_font_size_override("font_size", 14)
-	tutorial_label.add_theme_color_override("font_color", Color(0.06, 0.09, 0.16))
+	tutorial_label.add_theme_color_override("font_color", VisualThemeLib.TEXT_PRIMARY)
 	hbox.add_child(tutorial_label)
 
 	tutorial_skip_btn = Button.new()
@@ -338,7 +580,6 @@ func setup_tutorial_ui() -> void:
 	tutorial_skip_btn.text = "Skip"
 	tutorial_skip_btn.focus_mode = Control.FOCUS_NONE
 	tutorial_skip_btn.pressed.connect(func(): tutorial_skipped.emit())
-	_style_button(tutorial_skip_btn, Color(0.88, 0.91, 0.94), Color(0.80, 0.84, 0.88))
 	hbox.add_child(tutorial_skip_btn)
 
 func show_tutorial_step(text: String, rect: Rect2) -> void:

@@ -1,12 +1,10 @@
 class_name TabTower
 extends Node2D
 
-# Turret mounted on a TabBase.
-# Implements 3 distinct towers with procedural vector icons & badges:
-# 1. Ad-Blocker (Red Octagon / X shield): Fast single-target projectile tower.
-# 2. Firewall (Orange Flame shield): Short-range AoE pulse that slows enemy swarms.
-# 3. Cache Cannon (Blue Lightning bolt): Long-range sniper targeting high-HP rival tabs.
-# Supports 4 tiers with cascade merging and 3px dark navy outlines with hard drop shadows.
+# Turret mounted on a TabBase. Sliced T1-T4 turret sprites rotate with the aim,
+# stay un-tinted and crisp, and carry a glassy upright tier badge plus
+# accent-matched projectile / pulse trails. The three tower type icons are
+# exposed for the HUD buy/upgrade preview slot.
 
 signal tower_fired()
 signal tower_merged(new_tier: int)
@@ -40,64 +38,182 @@ var is_active_focused: bool = false
 var pulse_anim_radius: float = 0.0
 var pulse_anim_alpha: float = 0.0
 
-const COLOR_PLAYER := Color(0.25, 0.85, 1.0) # Cyan/Blue
-const COLOR_RIVAL := Color(0.95, 0.25, 0.25)  # Crimson
-const COLOR_FOCUS := Color(1.0, 0.82, 0.15)  # Gold
+const COLOR_PLAYER := Color(0.239, 0.851, 0.941)
+const COLOR_RIVAL := Color(1.0, 0.361, 0.541)
+const COLOR_FOCUS := Color(1.0, 0.776, 0.361)
 
-class TierLabel extends Node2D:
-	var label: Label = null
-	
+# Type icons used by the bottom dock buy/upgrade preview.
+const TYPE_ICON_PATHS := {
+	TowerType.AD_BLOCKER: "res://assets/sprites/tower_adblocker.tres",
+	TowerType.FIREWALL: "res://assets/sprites/tower_firewall.tres",
+	TowerType.CACHE_CANNON: "res://assets/sprites/tower_cache.tres"
+}
+
+static func type_icon_path(t: TowerType) -> String:
+	return String(TYPE_ICON_PATHS.get(t, ""))
+
+# Upright glass tier badge drawn as a child so it never rotates with the turret.
+class TierBadge extends Node2D:
+	var badge_text: String = "T1"
+	var accent: Color = VisualThemeLib.CYAN
+
 	var text: String:
 		get:
-			return label.text if label else ""
-		set(v):
-			if label:
-				label.text = v
-	
-	func _init() -> void:
-		name = "TierLabel"
-		label = Label.new()
-		label.name = "Label"
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.add_theme_font_size_override("font_size", 9)
-		label.size = Vector2(24, 14)
-		label.position = Vector2(-12, -7)
-		add_child(label)
-		z_index = 2
-	
-	func add_theme_color_override(prop: String, col: Color) -> void:
-		if label:
-			label.add_theme_color_override(prop, col)
+			return badge_text
+		set(value):
+			badge_text = value
+			queue_redraw()
 
-var _tier_label: Node2D = null
+	func set_accent(value: Color) -> void:
+		accent = value
+		queue_redraw()
+
+	func _draw() -> void:
+		var box := Rect2(-13.0, -9.0, 26.0, 18.0)
+		VisualThemeLib.draw_round_rect(
+			self, box, 6.0,
+			VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL_HI, 0.96)
+		)
+		VisualThemeLib.draw_round_rect_outline(
+			self, box, 6.0,
+			VisualThemeLib.with_alpha(accent, 0.85), 1.2
+		)
+		draw_string(
+			VisualThemeLib.ui_text_font(),
+			Vector2(-8.0, 4.0),
+			badge_text,
+			HORIZONTAL_ALIGNMENT_LEFT,
+			-1,
+			10,
+			VisualThemeLib.TEXT_PRIMARY
+		)
+
+var _tier_label: TierBadge = null
 var tier_label: Node2D:
 	get:
 		if _tier_label == null:
-			_tier_label = TierLabel.new()
+			_tier_label = TierBadge.new()
+			_tier_label.name = "TierLabel"
+			_tier_label.z_index = 3
 			add_child(_tier_label)
-			_tier_label.position = Vector2(0, -15)
+			_tier_label.position = Vector2(0.0, -19.0)
+			_tier_label.set_accent(_accent_color())
 		return _tier_label
-	set(val):
-		_tier_label = val
+	set(value):
+		_tier_label = value as TierBadge
+
+var _sprite: Sprite2D = null
 
 const ProjectileScene: PackedScene = preload("res://scenes/battle/tower/projectile.tscn")
 
 func _ready() -> void:
+	sync_faction_from_owner()
+	_setup_sprite()
 	if tier_label:
 		tier_label.text = "T%d" % int(tier)
+		tier_label.set_accent(_accent_color())
 	_update_tower_stats()
 	queue_redraw()
 
 func _process(_delta: float) -> void:
+	# A target can die between frames; drop the stale reference before it is
+	# passed into any typed helper or used for aim/projectile spawn.
+	if target_tab != null and not is_instance_valid(target_tab):
+		target_tab = null
+
+	# Match the mounted tab even if ownership changes without a direct setter call.
+	sync_faction_from_owner()
+
+	# Turret sprite inherits the mount's aim rotation; the tier pill stays upright.
 	if _tier_label != null and is_instance_valid(_tier_label):
 		_tier_label.global_rotation = 0.0
-		_tier_label.global_position = global_position + Vector2(0, -15)
+		_tier_label.global_position = global_position + Vector2(0.0, -19.0)
+
+func _setup_sprite() -> void:
+	if _sprite == null:
+		_sprite = get_node_or_null("Sprite2D") as Sprite2D
+		if _sprite == null:
+			_sprite = Sprite2D.new()
+			_sprite.name = "Sprite2D"
+			add_child(_sprite)
+
+	_sprite.z_index = 2
+	_sprite.modulate = Color.WHITE
+	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite.centered = true
+
+	var path := "res://assets/sprites/turret_t%d.tres" % int(tier)
+	if ResourceLoader.exists(path):
+		var tex := load(path) as Texture2D
+		if tex != null:
+			_sprite.texture = tex
+			var max_dim := maxf(tex.get_width(), tex.get_height())
+			if max_dim > 0.0:
+				var s := 34.0 / max_dim
+				_sprite.scale = Vector2(s, s)
+			_sprite.position = Vector2.ZERO
+
+func _accent_color() -> Color:
+	match tower_type:
+		TowerType.AD_BLOCKER:
+			return VisualThemeLib.PINK
+		TowerType.FIREWALL:
+			return VisualThemeLib.AMBER
+		TowerType.CACHE_CANNON:
+			return VisualThemeLib.CYAN
+	return VisualThemeLib.CYAN
+
+func _halo_color() -> Color:
+	if faction == "rival":
+		return VisualThemeLib.CRIMSON
+
+	var parent_focused := is_active_focused
+	var parent_node := get_parent()
+	if parent_node != null and "is_active_focused" in parent_node:
+		parent_focused = bool(parent_node.is_active_focused)
+	return VisualThemeLib.GOLD if parent_focused else VisualThemeLib.CYAN
+
+# Towers inherit ownership directly from the TabBase they are mounted on.
+func sync_faction_from_owner() -> void:
+	var parent_tab := get_parent()
+	if parent_tab == null or not parent_tab.has_method("owner_faction"):
+		return
+	var owned := String(parent_tab.owner_faction())
+	if owned == "player" or owned == "rival" or owned == "neutral":
+		faction = owned
+
+func _node_owner_faction(node: Node) -> String:
+	if not is_instance_valid(node):
+		return ""
+	if node.has_method("owner_faction"):
+		var owned := String(node.owner_faction())
+		if owned == "player" or owned == "rival" or owned == "neutral":
+			return owned
+	return ""
+
+# Strict hostile filter: no friendly tabs, no neutral tabs, no same-faction bots.
+func _is_enemy_target(candidate: Variant) -> bool:
+	if not is_instance_valid(candidate) or candidate.is_queued_for_deletion():
+		return false
+	if candidate.has_method("is_alive") and not candidate.is_alive():
+		return false
+	if "current_hp" in candidate and candidate.current_hp <= 0.0:
+		return false
+	var candidate_faction := _node_owner_faction(candidate)
+	if candidate_faction == "" or candidate_faction == "neutral" or candidate_faction == faction:
+		return false
+	if faction == "player":
+		return candidate_faction == "rival"
+	if faction == "rival":
+		return candidate_faction == "player"
+	return false
 
 func set_tier(new_tier: Tier) -> void:
 	tier = new_tier
+	_setup_sprite()
 	if tier_label:
 		tier_label.text = "T%d" % int(tier)
+		tier_label.set_accent(_accent_color())
 	match tier:
 		Tier.TIER_1, Tier.TIER_2:
 			tower_type = TowerType.AD_BLOCKER
@@ -111,6 +227,8 @@ func set_tier(new_tier: Tier) -> void:
 
 func set_tower_type(new_type: TowerType) -> void:
 	tower_type = new_type
+	if tier_label:
+		tier_label.set_accent(_accent_color())
 	_update_tower_stats()
 	queue_redraw()
 
@@ -154,7 +272,6 @@ func merge_upgrade() -> bool:
 	return false
 
 func process_firing(delta: float, fire_rate_multiplier: float, can_fire: bool) -> void:
-	# Animate Firewall pulse ring if active
 	if pulse_anim_alpha > 0.0:
 		pulse_anim_radius += delta * 240.0
 		pulse_anim_alpha = maxf(0.0, pulse_anim_alpha - delta * 2.8)
@@ -164,7 +281,6 @@ func process_firing(delta: float, fire_rate_multiplier: float, can_fire: bool) -
 		return
 
 	if tower_type == TowerType.FIREWALL:
-		# Firewall pulses AoE around tab
 		fire_timer += delta
 		var effective_interval := base_fire_interval / fire_rate_multiplier
 		if fire_timer >= effective_interval:
@@ -173,15 +289,13 @@ func process_firing(delta: float, fire_rate_multiplier: float, can_fire: bool) -
 		return
 
 	_acquire_target()
-	
+
 	if target_tab != null and is_instance_valid(target_tab):
-		# Look at target
 		var dir: Vector2 = (target_tab.global_position - global_position).normalized()
 		rotation = lerp_angle(rotation, dir.angle(), delta * 12.0)
-		
-		# Tick fire timer
-		var effective_interval := base_fire_interval / fire_rate_multiplier
+
 		fire_timer += delta
+		var effective_interval := base_fire_interval / fire_rate_multiplier
 		if fire_timer >= effective_interval:
 			fire_timer = 0.0
 			_fire_projectile()
@@ -197,173 +311,114 @@ func _execute_firewall_pulse() -> void:
 	if synth:
 		synth.play_strike()
 
-	# Damage & slow enemy units and tabs in range
-	if faction == "player":
-		var enemies = get_tree().get_nodes_in_group("enemies")
-		for e in enemies:
-			if is_instance_valid(e) and global_position.distance_to(e.global_position) <= attack_range:
-				if e.has_method("take_damage"):
-					e.take_damage(base_damage, "player")
-				if e.has_method("apply_slow"):
-					e.apply_slow(2.0)
-		
-		var rival_tabs = get_tree().get_nodes_in_group("tabs").filter(
-			func(t): return is_instance_valid(t) and t.has_method("is_rival") and t.is_rival() and t.is_alive()
-		)
-		for rt in rival_tabs:
-			if global_position.distance_to(rt.global_position) <= attack_range:
-				rt.take_damage(base_damage * 0.6, "player")
+	# Rival-owned bots are hostile only to player towers; same-faction bots are
+	# always skipped by _is_enemy_target().
+	var enemy_bots = get_tree().get_nodes_in_group("enemies")
+	for e in enemy_bots:
+		if _is_enemy_target(e) and global_position.distance_to(e.global_position) <= attack_range:
+			if e.has_method("take_damage"):
+				e.take_damage(base_damage, faction)
+			if e.has_method("apply_slow"):
+				e.apply_slow(2.0)
+
+	# Player towers hit Rival tabs; Rival towers hit Player tabs. Neutral and
+	# friendly tabs are excluded by the strict hostile filter.
+	var enemy_tabs = get_tree().get_nodes_in_group("tabs").filter(
+		func(t): return _is_enemy_target(t)
+	)
+	for et in enemy_tabs:
+		if global_position.distance_to((et as Node2D).global_position) <= attack_range:
+			if et.has_method("take_damage"):
+				et.take_damage(base_damage * 0.6, faction)
 
 	tower_fired.emit()
 
 func _acquire_target() -> void:
-	if target_tab != null and is_instance_valid(target_tab):
-		if target_tab.has_method("is_alive") and not target_tab.is_alive():
-			target_tab = null
-		elif global_position.distance_to(target_tab.global_position) > attack_range:
-			target_tab = null
+	if target_tab != null and is_instance_valid(target_tab) and (not _is_enemy_target(target_tab) or global_position.distance_to(target_tab.global_position) > attack_range):
+		target_tab = null
 
 	if target_tab == null:
-		# If Cache Cannon: sniper targeting highest HP rival tab or brute
 		if tower_type == TowerType.CACHE_CANNON and faction == "player":
 			var candidate_tabs := get_tree().get_nodes_in_group("tabs").filter(
-				func(t): return is_instance_valid(t) and t.has_method("is_rival") and t.is_rival() and t.is_alive()
+				func(t): return _is_enemy_target(t)
 			)
 			var max_hp_val := -1.0
 			for t in candidate_tabs:
-				if global_position.distance_to(t.global_position) <= attack_range:
+				if global_position.distance_to((t as Node2D).global_position) <= attack_range:
 					if t.current_hp > max_hp_val:
 						max_hp_val = t.current_hp
-						target_tab = t
+						target_tab = t as Node2D
 			if target_tab != null:
 				return
 
-		# First check enemy bots if player
 		if faction == "player":
 			var enemies = get_tree().get_nodes_in_group("enemies").filter(
-				func(e): return is_instance_valid(e) and e.current_hp > 0.0
+				func(e): return _is_enemy_target(e)
 			)
 			var closest_enemy_dist := attack_range
 			for e in enemies:
-				var d = global_position.distance_to(e.global_position)
+				var d = global_position.distance_to((e as Node2D).global_position)
 				if d < closest_enemy_dist:
 					closest_enemy_dist = d
-					target_tab = e
+					target_tab = e as Node2D
 			if target_tab != null:
 				return
 
-		# Otherwise target opposing tabs
-		var candidate_tabs := get_tree().get_nodes_in_group("tabs")
+		var all_tabs := get_tree().get_nodes_in_group("tabs").filter(
+			func(t): return _is_enemy_target(t)
+		)
 		var closest_dist := attack_range
-		for tab in candidate_tabs:
-			if not is_instance_valid(tab):
-				continue
-			var is_enemy := false
-			if faction == "player" and tab.has_method("is_rival") and tab.is_rival():
-				is_enemy = true
-			elif faction == "rival" and tab.has_method("is_player") and tab.is_player():
-				is_enemy = true
-			
-			if is_enemy and tab.has_method("is_alive") and tab.is_alive():
-				var d: float = global_position.distance_to((tab as Node2D).global_position)
-				if d < closest_dist:
-					closest_dist = d
-					target_tab = tab as Node2D
+		for tab in all_tabs:
+			var d: float = global_position.distance_to((tab as Node2D).global_position)
+			if d < closest_dist:
+				closest_dist = d
+				target_tab = tab as Node2D
 
 func _fire_projectile() -> void:
 	if target_tab == null or not is_instance_valid(target_tab):
 		return
-	
+
 	var proj: Projectile = ProjectileScene.instantiate()
 	var spawn_pos := global_position + Vector2(cos(rotation), sin(rotation)) * 14.0
-	proj.init_projectile(spawn_pos, target_tab, base_damage, faction)
-	
+	proj.init_projectile(spawn_pos, target_tab, base_damage, faction, _accent_color())
+
 	get_tree().current_scene.add_child(proj)
 	tower_fired.emit()
 
 func _draw() -> void:
-	var border_col := Color(0.06, 0.09, 0.16) # #0F172A
-	var shadow_offset := Vector2(3, 4)
+	var accent := _accent_color()
+	var halo := _halo_color()
 
-	# Firewall Pulse shockwave
+	# Ambient halo matches the owning tab: cyan / gold when focused / crimson.
+	VisualThemeLib.draw_glow(
+		self, Vector2.ZERO, 27.0,
+		VisualThemeLib.with_alpha(halo, 0.26), 10, 1.0
+	)
+
+	# Accent-matched Firewall pulse trail.
 	if pulse_anim_alpha > 0.0:
-		var p_col := Color(0.98, 0.45, 0.09, pulse_anim_alpha) # Orange flame #F97316
-		draw_arc(Vector2.ZERO, pulse_anim_radius, 0, TAU, 32, p_col, 3.5)
+		for i in range(4):
+			var t := float(i) / 3.0
+			var width := lerpf(15.0, 3.0, t)
+			var alpha := pulse_anim_alpha * lerpf(0.10, 0.55, t)
+			draw_arc(
+				Vector2.ZERO, pulse_anim_radius, 0.0, TAU, 48,
+				VisualThemeLib.with_alpha(accent, alpha), width, true
+			)
 
-	# Distinct Procedural Vector Badges
+	# Fallback vector badge only if an atlas sprite is unavailable.
+	if _sprite == null or _sprite.texture == null:
+		_draw_fallback_icon(accent)
+
+func _draw_fallback_icon(accent: Color) -> void:
 	match tower_type:
 		TowerType.AD_BLOCKER:
-			# Red Octagon / X Shield
-			var r := 15.0
-			var shadow_pts := PackedVector2Array()
 			var pts := PackedVector2Array()
 			for i in range(8):
 				var angle := i * (TAU / 8.0) + (PI / 8.0)
-				var pt := Vector2(cos(angle), sin(angle)) * r
-				pts.append(pt)
-				shadow_pts.append(pt + shadow_offset)
-			
-			# Hard drop shadow
-			draw_colored_polygon(shadow_pts, border_col)
-			# Solid Red fill (#EF4444)
-			draw_colored_polygon(pts, Color(0.94, 0.27, 0.27))
-			# 3px dark navy border
-			for i in range(pts.size()):
-				draw_line(pts[i], pts[(i + 1) % pts.size()], border_col, 3.0)
-			
-			# Center white 'X'
-			draw_line(Vector2(-5, -5), Vector2(5, 5), Color.WHITE, 2.5)
-			draw_line(Vector2(5, -5), Vector2(-5, 5), Color.WHITE, 2.5)
-
+				pts.append(Vector2(cos(angle), sin(angle)) * 15.0)
+			draw_colored_polygon(pts, VisualThemeLib.with_alpha(accent, 0.90))
 		TowerType.FIREWALL:
-			# Orange Flame Shield
-			var r := 16.0
-			# Hard shadow
-			draw_circle(shadow_offset, r, border_col)
-			# Orange solid fill (#F97316)
-			draw_circle(Vector2.ZERO, r, Color(0.98, 0.45, 0.09))
-			draw_arc(Vector2.ZERO, r, 0, TAU, 32, border_col, 3.0)
-			
-			# Inner Flame teardrop
-			var flame_pts := PackedVector2Array([
-				Vector2(0, -9),
-				Vector2(6, 2),
-				Vector2(4, 7),
-				Vector2(-4, 7),
-				Vector2(-6, 2)
-			])
-			draw_colored_polygon(flame_pts, Color(0.99, 0.88, 0.28)) # Yellow #FDE047
-			for i in range(flame_pts.size()):
-				draw_line(flame_pts[i], flame_pts[(i + 1) % flame_pts.size()], border_col, 1.5)
-
+			draw_circle(Vector2.ZERO, 16.0, VisualThemeLib.with_alpha(accent, 0.90))
 		TowerType.CACHE_CANNON:
-			# Blue Lightning Bolt Sniper
-			var r := 16.0
-			# Hard shadow
-			draw_circle(shadow_offset, r, border_col)
-			# Blue solid fill (#2563EB)
-			draw_circle(Vector2.ZERO, r, Color(0.15, 0.39, 0.92))
-			draw_arc(Vector2.ZERO, r, 0, TAU, 32, border_col, 3.0)
-			
-			# Yellow/White Lightning bolt
-			var bolt_pts := PackedVector2Array([
-				Vector2(2, -9),
-				Vector2(-6, 0),
-				Vector2(0, 1),
-				Vector2(-3, 9),
-				Vector2(6, -1),
-				Vector2(0, -2)
-			])
-			draw_colored_polygon(bolt_pts, Color(0.99, 0.90, 0.20))
-			for i in range(bolt_pts.size()):
-				draw_line(bolt_pts[i], bolt_pts[(i + 1) % bolt_pts.size()], border_col, 1.5)
-
-	# Tier pill badge in corner
-	var font := ThemeDB.fallback_font
-	var pill_pos := Vector2(-12, -22)
-	var pill_box := Rect2(pill_pos, Vector2(24, 14))
-	draw_rect(Rect2(pill_box.position + Vector2(2, 2), pill_box.size), border_col, true)
-	var badge_col := Color(0.96, 0.62, 0.04) if is_active_focused else (Color(0.25, 0.85, 1.0) if faction == "player" else Color(0.95, 0.25, 0.25))
-	draw_rect(pill_box, badge_col, true)
-	draw_rect(pill_box, border_col, false, 2.0)
-	draw_string(font, pill_pos + Vector2(5, 11), "T%d" % int(tier), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.06, 0.09, 0.16))
+			draw_circle(Vector2.ZERO, 16.0, VisualThemeLib.with_alpha(accent, 0.90))

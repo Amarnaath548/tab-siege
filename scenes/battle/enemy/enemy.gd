@@ -2,9 +2,11 @@ class_name Enemy
 extends Node2D
 
 # Enemy units marching/rushing toward player tabs:
-# - Pop-Up Swarm: Fast, low-HP rusher bot.
-# - Cookie Tracker: Medium unit that steals coins unless intercepted.
-# - Malware Brute: Heavy tank that anchors on L-shape corners.
+# - Pop-Up Swarm: fast, low-HP rusher bot.
+# - Cookie Tracker: medium unit that steals coins unless intercepted.
+# - Malware Brute: heavy tank that anchors on L-shape corners.
+# Full-color sliced bot sprites stay un-tinted; the soft glowing HP bar and a
+# white hit-flash overlay are layered around them.
 
 signal enemy_defeated(enemy: Enemy)
 
@@ -15,6 +17,35 @@ enum EnemyType {
 }
 
 @export var enemy_type: EnemyType = EnemyType.POP_UP_SWARM
+
+const SPRITE_PATHS := {
+	EnemyType.POP_UP_SWARM: "res://assets/sprites/enemy_popup.tres",
+	EnemyType.COOKIE_TRACKER: "res://assets/sprites/enemy_cookie.tres",
+	EnemyType.MALWARE_BRUTE: "res://assets/sprites/enemy_malware.tres"
+}
+const SPRITE_SIZES := {
+	EnemyType.POP_UP_SWARM: 40.0,
+	EnemyType.COOKIE_TRACKER: 38.0,
+	EnemyType.MALWARE_BRUTE: 50.0
+}
+
+# White damage flash drawn above the un-tinted sprite.
+class HitFlash extends Node2D:
+	var extent: Vector2 = Vector2(36.0, 36.0)
+	var alpha: float = 0.0
+	var round_shape: bool = false
+
+	func _draw() -> void:
+		if alpha <= 0.0:
+			return
+		var col := Color(1.0, 1.0, 1.0, alpha)
+		if round_shape:
+			draw_circle(Vector2.ZERO, minf(extent.x, extent.y) * 0.5, col)
+		else:
+			VisualThemeLib.draw_round_rect(
+				self, Rect2(-extent * 0.5, extent), 10.0, col
+			)
+
 var max_hp: float = 30.0
 var current_hp: float = 30.0
 var base_speed: float = 80.0
@@ -26,12 +57,53 @@ var slow_timer: float = 0.0
 
 var coin_steal_timer: float = 0.0
 var attack_timer: float = 0.0
-var _hit_flash_tween: Tween = null
+var hit_flash: float = 0.0
+
+var _sprite: Sprite2D = null
+var _hit_flash: HitFlash = null
 
 func _ready() -> void:
 	add_to_group("enemies")
 	_setup_stats()
+	_setup_sprite()
 	queue_redraw()
+
+# All marching bots are rival-owned combatants. Exposed for cross-node faction guards.
+func owner_faction() -> String:
+	return "rival"
+
+func _setup_sprite() -> void:
+	if _sprite == null:
+		_sprite = Sprite2D.new()
+		_sprite.name = "Sprite2D"
+		_sprite.z_index = 1
+		_sprite.centered = true
+		_sprite.modulate = Color.WHITE
+		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		add_child(_sprite)
+
+	if _hit_flash == null:
+		_hit_flash = HitFlash.new()
+		_hit_flash.name = "HitFlash"
+		_hit_flash.z_index = 3
+		add_child(_hit_flash)
+
+	var path := String(SPRITE_PATHS.get(enemy_type, ""))
+	if path == "" or not ResourceLoader.exists(path):
+		return
+	var tex := load(path) as Texture2D
+	if tex == null:
+		return
+
+	_sprite.texture = tex
+	var target_size := float(SPRITE_SIZES.get(enemy_type, 40.0))
+	var max_dim := maxf(tex.get_width(), tex.get_height())
+	if max_dim > 0.0:
+		_sprite.scale = Vector2(target_size / max_dim, target_size / max_dim)
+	_sprite.position = Vector2.ZERO
+
+	_hit_flash.extent = Vector2(target_size * 0.92, target_size * 0.92)
+	_hit_flash.round_shape = enemy_type == EnemyType.COOKIE_TRACKER
 
 func _setup_stats() -> void:
 	match enemy_type:
@@ -51,9 +123,17 @@ func init_enemy(type: EnemyType, spawn_pos: Vector2) -> void:
 	enemy_type = type
 	global_position = spawn_pos
 	_setup_stats()
+	_setup_sprite()
 	queue_redraw()
 
 func _process(delta: float) -> void:
+	if hit_flash > 0.0:
+		hit_flash = maxf(0.0, hit_flash - delta * 5.0)
+		if _hit_flash != null:
+			_hit_flash.alpha = hit_flash * 0.58
+			_hit_flash.queue_redraw()
+		queue_redraw()
+
 	# Tick slow debuff (e.g. from Firewall)
 	if slow_timer > 0.0:
 		slow_timer -= delta
@@ -64,11 +144,11 @@ func _process(delta: float) -> void:
 		move_speed = base_speed
 
 	_find_target()
-	
+
 	if target_tab != null and is_instance_valid(target_tab):
 		var target_pos: Vector2 = target_tab.global_position
 		var dist := global_position.distance_to(target_pos)
-		
+
 		# Movement toward target tab
 		if dist > 32.0:
 			var dir := (target_pos - global_position).normalized()
@@ -76,7 +156,7 @@ func _process(delta: float) -> void:
 		else:
 			# Close range interaction with target tab
 			_interact_with_tab(delta)
-	
+
 	# Cookie Tracker passive coin stealing
 	if enemy_type == EnemyType.COOKIE_TRACKER:
 		coin_steal_timer += delta
@@ -98,7 +178,7 @@ func _find_target() -> void:
 		)
 		if player_tabs.is_empty():
 			return
-		
+
 		# Malware Brute prioritizes L-shape corner tabs
 		if enemy_type == EnemyType.MALWARE_BRUTE and bm and not bm.triangulation_nodes.is_empty():
 			var l_tabs = bm.triangulation_nodes.filter(
@@ -107,7 +187,7 @@ func _find_target() -> void:
 			if not l_tabs.is_empty():
 				target_tab = l_tabs[0]
 				return
-		
+
 		# Otherwise target closest player tab
 		var closest_tab: Node2D = null
 		var min_dist: float = 999999.0
@@ -149,12 +229,13 @@ func _steal_coins() -> void:
 func _show_steal_popup(text: String) -> void:
 	var lbl := Label.new()
 	lbl.text = text
-	lbl.add_theme_color_override("font_color", Color(0.85, 0.25, 0.95)) # Purple alert
+	lbl.add_theme_font_override("font", VisualThemeLib.ui_text_font())
+	lbl.add_theme_color_override("font_color", VisualThemeLib.PURPLE)
 	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.position = global_position + Vector2(-20, -25)
 	lbl.z_index = 30
 	get_tree().current_scene.add_child(lbl)
-	
+
 	var tw := create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(lbl, "position:y", lbl.position.y - 20.0, 0.7)
@@ -164,21 +245,19 @@ func _show_steal_popup(text: String) -> void:
 func apply_slow(duration: float) -> void:
 	slow_timer = duration
 	is_slowed = true
+	queue_redraw()
 
 func take_damage(amount: float, attacker_faction: String = "player") -> void:
 	if attacker_faction != "player":
 		return
-	
+
 	current_hp = maxf(0.0, current_hp - amount)
-	
-	# Hit flash
-	if _hit_flash_tween and _hit_flash_tween.is_valid():
-		_hit_flash_tween.kill()
-	_hit_flash_tween = create_tween()
-	_hit_flash_tween.tween_property(self, "modulate", Color.WHITE, 0.08).from(Color(3.0, 3.0, 3.0, 1.0))
-	
+	hit_flash = 1.0
+	if _hit_flash != null:
+		_hit_flash.alpha = 0.58
+		_hit_flash.queue_redraw()
 	queue_redraw()
-	
+
 	if current_hp <= 0.0:
 		_on_defeated()
 
@@ -190,88 +269,81 @@ func _on_defeated() -> void:
 	enemy_defeated.emit(self)
 	queue_free()
 
+func _accent_color() -> Color:
+	match enemy_type:
+		EnemyType.POP_UP_SWARM:
+			return VisualThemeLib.AMBER
+		EnemyType.COOKIE_TRACKER:
+			return VisualThemeLib.PURPLE
+		EnemyType.MALWARE_BRUTE:
+			return VisualThemeLib.PINK
+	return VisualThemeLib.PINK
+
 func _spawn_explosion() -> void:
+	var accent := _accent_color()
+	_add_burst(accent, 18, 45.0, 105.0, 2.0, 5.0, 0.38)
+	_add_burst(Color.WHITE, 10, 70.0, 140.0, 1.0, 2.4, 0.26)
+
+func _add_burst(
+	color: Color,
+	amount: int,
+	vel_min: float,
+	vel_max: float,
+	scale_min: float,
+	scale_max: float,
+	lifetime: float
+) -> void:
 	var particles := CPUParticles2D.new()
 	particles.emitting = false
 	particles.one_shot = true
 	particles.explosiveness = 1.0
-	particles.lifetime = 0.35
-	particles.amount = 16
+	particles.lifetime = lifetime
+	particles.amount = amount
+	particles.direction = Vector2.RIGHT
 	particles.spread = 180.0
 	particles.gravity = Vector2.ZERO
-	particles.initial_velocity_min = 40.0
-	particles.initial_velocity_max = 90.0
-	particles.scale_amount_min = 2.0
-	particles.scale_amount_max = 4.0
-	particles.color = Color(0.96, 0.62, 0.04) if enemy_type == EnemyType.POP_UP_SWARM else (Color(0.66, 0.33, 0.97) if enemy_type == EnemyType.COOKIE_TRACKER else Color(0.86, 0.15, 0.15))
+	particles.initial_velocity_min = vel_min
+	particles.initial_velocity_max = vel_max
+	particles.scale_amount_min = scale_min
+	particles.scale_amount_max = scale_max
+	particles.color = color
 	particles.global_position = global_position
 	var cur_scene = get_tree().current_scene if get_tree() else null
 	if cur_scene:
 		cur_scene.add_child(particles)
 		particles.emitting = true
-		get_tree().create_timer(particles.lifetime + 0.1).timeout.connect(particles.queue_free)
+		get_tree().create_timer(lifetime + 0.1).timeout.connect(particles.queue_free)
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
-	var border_col := Color(0.06, 0.09, 0.16) # #0F172A
-	var shadow_offset := Vector2(3, 4)
-
+	var accent := _accent_color()
+	var glow_radius := 24.0
 	match enemy_type:
 		EnemyType.POP_UP_SWARM:
-			# Yellow '!' / 'ADS' mini window bot
-			var w := 32.0
-			var h := 26.0
-			var rect := Rect2(-w * 0.5, -h * 0.5, w, h)
-			# Hard shadow
-			draw_rect(Rect2(rect.position + shadow_offset, rect.size), border_col, true)
-			# Yellow window body (#FBBF24)
-			draw_rect(rect, Color(0.98, 0.75, 0.14), true)
-			draw_rect(rect, border_col, false, 3.0)
-			# Mini title bar
-			var bar_rect := Rect2(-w * 0.5, -h * 0.5, w, 7.0)
-			draw_rect(bar_rect, Color(0.96, 0.62, 0.04), true)
-			draw_line(Vector2(-w * 0.5, -h * 0.5 + 7.0), Vector2(w * 0.5, -h * 0.5 + 7.0), border_col, 1.5)
-			# Red '!' exclamation badge
-			draw_string(font, Vector2(-4, 7), "!", HORIZONTAL_ALIGNMENT_CENTER, -1, 14, Color(0.86, 0.15, 0.15))
-			
+			glow_radius = 24.0
 		EnemyType.COOKIE_TRACKER:
-			# Purple Eye bot (#A855F7)
-			var radius := 16.0
-			# Hard shadow
-			draw_circle(shadow_offset, radius, border_col)
-			# Purple body
-			draw_circle(Vector2.ZERO, radius, Color(0.66, 0.33, 0.97))
-			draw_arc(Vector2.ZERO, radius, 0, TAU, 32, border_col, 3.0)
-			# White eyeball
-			draw_circle(Vector2(0, 0), 9.0, Color.WHITE)
-			draw_arc(Vector2(0, 0), 9.0, 0, TAU, 24, border_col, 1.5)
-			# Iris & pupil tracking
-			var pupil_pos := Vector2(cos(Time.get_ticks_msec() * 0.005) * 3.0, sin(Time.get_ticks_msec() * 0.005) * 2.0)
-			draw_circle(pupil_pos, 4.5, Color(0.40, 0.15, 0.65))
-			draw_circle(pupil_pos, 2.0, border_col)
-
+			glow_radius = 26.0
 		EnemyType.MALWARE_BRUTE:
-			# Skull Error box tank
-			var w := 44.0
-			var h := 34.0
-			var rect := Rect2(-w * 0.5, -h * 0.5, w, h)
-			# Hard shadow
-			draw_rect(Rect2(rect.position + shadow_offset, rect.size), border_col, true)
-			# Crimson/Dark-red error body (#BE123C)
-			draw_rect(rect, Color(0.75, 0.07, 0.24), true)
-			draw_rect(rect, border_col, false, 3.0)
-			# Header bar
-			var bar_rect := Rect2(-w * 0.5, -h * 0.5, w, 8.0)
-			draw_rect(bar_rect, Color(0.06, 0.09, 0.16), true)
-			# Skull text / emblem
-			draw_string(font, Vector2(-12, 6), "ERR!", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color.WHITE)
+			glow_radius = 32.0
+	VisualThemeLib.draw_glow(
+		self, Vector2.ZERO, glow_radius,
+		VisualThemeLib.with_alpha(accent, 0.26), 8, 1.0
+	)
 
-	# Mini HP bar
+	# Soft glowing HP bar.
 	if current_hp < max_hp:
-		var hp_w := 24.0
+		var hp_w := 30.0
 		var hp_pct := clampf(current_hp / max_hp, 0.0, 1.0)
-		var bg_r := Rect2(-hp_w * 0.5, -20.0, hp_w, 4.0)
-		var fill_r := Rect2(-hp_w * 0.5, -20.0, hp_w * hp_pct, 4.0)
-		draw_rect(bg_r, Color(0.06, 0.09, 0.16), true)
-		draw_rect(fill_r, Color(0.13, 0.77, 0.36), true)
-		draw_rect(bg_r, border_col, false, 1.0)
+		var bg_r := Rect2(-hp_w * 0.5, -22.0, hp_w, 5.0)
+		var fill_r := Rect2(bg_r.position, Vector2(bg_r.size.x * hp_pct, bg_r.size.y))
+		var hp_col := VisualThemeLib.GREEN if hp_pct > 0.35 else VisualThemeLib.PINK
+		VisualThemeLib.draw_glow(
+			self, bg_r.get_center(), 12.0,
+			VisualThemeLib.with_alpha(hp_col, 0.32), 6, 1.0
+		)
+		VisualThemeLib.draw_round_rect(self, bg_r, 3.0, Color(0.02, 0.04, 0.08, 0.88))
+		if fill_r.size.x > 0.0:
+			VisualThemeLib.draw_round_rect(self, fill_r, 3.0, VisualThemeLib.with_alpha(hp_col, 0.95))
+		VisualThemeLib.draw_round_rect_outline(
+			self, bg_r, 3.0,
+			VisualThemeLib.with_alpha(hp_col, 0.55), 1.0
+		)

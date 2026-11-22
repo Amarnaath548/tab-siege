@@ -93,9 +93,8 @@ func _on_triangulation_detected(is_active: bool, l_tabs: Array) -> void:
 		_finish_tutorial()
 
 func _on_build_tower_requested() -> void:
-	var focused = BattleManager.active_focused_tab
-	if focused != null and is_instance_valid(focused) and focused.has_method("add_tower"):
-		focused.add_tower(TabTower.Tier.TIER_1)
+	# BattleManager.try_build_tower_on_focused_tab() has already validated the
+	# player-owned focus and spawned/merged the tower before this signal fires.
 	if _tutorial_step == 3:
 		_advance_tutorial(4)
 
