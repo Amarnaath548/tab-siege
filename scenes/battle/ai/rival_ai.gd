@@ -124,7 +124,7 @@ func _begin_telegraphed_strike(bm: Node) -> void:
 		telegraph_timer = TELEGRAPH_DURATION
 		_apply_lock_on_reticle(target_tab, true)
 
-func _execute_telegraphed_strike(bm: Node) -> void:
+func _execute_telegraphed_strike(_bm: Node) -> void:
 	if telegraph_target == null:
 		return
 	_apply_lock_on_reticle(telegraph_target, false)
