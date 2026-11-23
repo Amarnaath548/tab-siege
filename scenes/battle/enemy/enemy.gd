@@ -59,6 +59,10 @@ var coin_steal_timer: float = 0.0
 var attack_timer: float = 0.0
 var hit_flash: float = 0.0
 
+# Cookie Tracker lifetime steal cap & refund tracking
+const MAX_STOLEN_COINS: int = 15
+var coins_stolen_by_this_enemy: int = 0
+
 var _sprite: Sprite2D = null
 var _hit_flash: HitFlash = null
 
@@ -72,6 +76,25 @@ func _ready() -> void:
 func owner_faction() -> String:
 	return "rival"
 
+func _get_world_parent() -> Node:
+	if get_tree() == null:
+		return get_parent()
+	var battle := get_tree().root.find_child("Battle", true, false)
+	if battle:
+		var world_container := battle.get_node_or_null("WorldContainer")
+		if world_container:
+			return world_container
+	if get_tree().current_scene:
+		return get_tree().current_scene
+	return get_parent()
+
+func _add_shake_trauma(amount: float) -> void:
+	if get_tree() == null:
+		return
+	var battle := get_tree().root.find_child("Battle", true, false)
+	if battle and battle.has_method("add_shake_trauma"):
+		battle.add_shake_trauma(amount)
+
 func _setup_sprite() -> void:
 	if _sprite == null:
 		_sprite = Sprite2D.new()
@@ -79,7 +102,7 @@ func _setup_sprite() -> void:
 		_sprite.z_index = 1
 		_sprite.centered = true
 		_sprite.modulate = Color.WHITE
-		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		add_child(_sprite)
 
 	if _hit_flash == null:
@@ -213,6 +236,7 @@ func _interact_with_tab(delta: float) -> void:
 				attack_timer = 0.0
 				if is_instance_valid(target_tab) and target_tab.has_method("take_damage"):
 					target_tab.take_damage(20.0, "rival")
+				_add_shake_trauma(0.35)
 				var synth = get_node_or_null("/root/AudioSynth")
 				if synth and synth.has_method("play_strike"):
 					synth.play_strike()
@@ -222,8 +246,9 @@ func _interact_with_tab(delta: float) -> void:
 
 func _steal_coins() -> void:
 	var bm = get_node_or_null("/root/BattleManager")
-	if bm and bm.coins > 5:
+	if bm and bm.coins > 5 and coins_stolen_by_this_enemy < MAX_STOLEN_COINS:
 		bm.spend_coins(5)
+		coins_stolen_by_this_enemy += 5
 		_show_steal_popup("-5 COINS!")
 
 func _show_steal_popup(text: String) -> void:
@@ -234,7 +259,7 @@ func _show_steal_popup(text: String) -> void:
 	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.position = global_position + Vector2(-20, -25)
 	lbl.z_index = 30
-	get_tree().current_scene.add_child(lbl)
+	_get_world_parent().add_child(lbl)
 
 	var tw := create_tween()
 	tw.set_parallel(true)
@@ -264,7 +289,8 @@ func take_damage(amount: float, attacker_faction: String = "player") -> void:
 func _on_defeated() -> void:
 	var bm = get_node_or_null("/root/BattleManager")
 	if bm:
-		bm.add_coins(8) # Coin reward for defeating enemy
+		var refund := int(coins_stolen_by_this_enemy * 0.5)
+		bm.add_coins(bm.ENEMY_KILL_BOUNTY + refund)
 	_spawn_explosion()
 	enemy_defeated.emit(self)
 	queue_free()
@@ -308,9 +334,9 @@ func _add_burst(
 	particles.scale_amount_max = scale_max
 	particles.color = color
 	particles.global_position = global_position
-	var cur_scene = get_tree().current_scene if get_tree() else null
-	if cur_scene:
-		cur_scene.add_child(particles)
+	var parent_node := _get_world_parent()
+	if parent_node:
+		parent_node.add_child(particles)
 		particles.emitting = true
 		get_tree().create_timer(lifetime + 0.1).timeout.connect(particles.queue_free)
 

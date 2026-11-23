@@ -19,6 +19,7 @@ const GRID_ORIGIN: Vector2 = Vector2(308.0, 142.0)
 var tiles: Dictionary = {} # Vector2i -> GridTile
 var tab_positions: Dictionary = {} # Node -> Vector2i
 var grid_occupants: Dictionary = {} # Vector2i -> Node
+var blocked_tiles: Dictionary = {} # Vector2i -> true (stage-locked cells)
 
 const TileScene: PackedScene = preload("res://scenes/battle/grid/tile.tscn")
 
@@ -126,6 +127,24 @@ func world_to_grid(world_pos: Vector2) -> Vector2i:
 func is_valid_cell(pos: Vector2i) -> bool:
 	return pos.x >= 0 and pos.x < GRID_COLS and pos.y >= 0 and pos.y < GRID_ROWS
 
+# Stage layouts can lock cells. Blocked cells keep the 6x5 dimensions but never
+# hold tabs and are never offered as valid drag destinations.
+func set_blocked_tiles(positions: Array) -> void:
+	blocked_tiles.clear()
+	for item in positions:
+		if item is Vector2i and is_valid_cell(item):
+			blocked_tiles[item] = true
+	for pos in tiles.keys():
+		var tile: GridTile = tiles[pos]
+		if tile:
+			tile.set_blocked(is_blocked(pos))
+
+func is_blocked(pos: Vector2i) -> bool:
+	return blocked_tiles.has(pos)
+
+func can_place_tab_at(pos: Vector2i) -> bool:
+	return is_valid_cell(pos) and not is_blocked(pos)
+
 func manhattan_distance(a: Vector2i, b: Vector2i) -> int:
 	return absi(a.x - b.x) + absi(a.y - b.y)
 
@@ -139,7 +158,7 @@ func get_tab_grid_pos(tab: Node) -> Vector2i:
 	return tab_positions.get(tab, Vector2i(-1, -1))
 
 func register_tab(tab: Node, pos: Vector2i) -> void:
-	if not is_valid_cell(pos):
+	if not can_place_tab_at(pos):
 		return
 	grid_occupants[pos] = tab
 	tab_positions[tab] = pos
@@ -160,7 +179,7 @@ func unregister_tab(tab: Node) -> void:
 	check_triangulation()
 
 func can_relocate_tab_to(tab: Node, target_pos: Vector2i, max_range: int) -> bool:
-	if not is_valid_cell(target_pos):
+	if not can_place_tab_at(target_pos):
 		return false
 	
 	var current_pos: Vector2i = get_tab_grid_pos(tab)
@@ -239,6 +258,7 @@ func check_triangulation() -> Dictionary:
 	var num_tabs := player_tabs.size()
 	var bm = _get_battle_manager()
 	if num_tabs < 3:
+		_clear_corner_flags(player_tabs)
 		triangulation_detected.emit(false, [])
 		if bm:
 			bm.update_triangulation_status(false, [])
@@ -255,6 +275,7 @@ func check_triangulation() -> Dictionary:
 				# Check if any of the three can be the corner 'V'
 				if _is_l_corner(pos_i, pos_j, pos_k):
 					var l_tabs = [player_tabs[i], player_tabs[j], player_tabs[k]]
+					_set_corner_flags(l_tabs, player_tabs[i])
 					triangulation_detected.emit(true, l_tabs)
 					if bm:
 						bm.update_triangulation_status(true, l_tabs)
@@ -262,6 +283,7 @@ func check_triangulation() -> Dictionary:
 				
 				if _is_l_corner(pos_j, pos_i, pos_k):
 					var l_tabs = [player_tabs[j], player_tabs[i], player_tabs[k]]
+					_set_corner_flags(l_tabs, player_tabs[j])
 					triangulation_detected.emit(true, l_tabs)
 					if bm:
 						bm.update_triangulation_status(true, l_tabs)
@@ -269,15 +291,29 @@ func check_triangulation() -> Dictionary:
 				
 				if _is_l_corner(pos_k, pos_i, pos_j):
 					var l_tabs = [player_tabs[k], player_tabs[i], player_tabs[j]]
+					_set_corner_flags(l_tabs, player_tabs[k])
 					triangulation_detected.emit(true, l_tabs)
 					if bm:
 						bm.update_triangulation_status(true, l_tabs)
 					return {"found": true, "tabs": l_tabs, "corner": player_tabs[k]}
 
+	_clear_corner_flags(player_tabs)
 	triangulation_detected.emit(false, [])
 	if bm:
 		bm.update_triangulation_status(false, [])
 	return {"found": false, "tabs": []}
+
+# Mark only the L-tromino vertex (corner) tab as the corner; arms are not corners.
+func _set_corner_flags(l_tabs: Array, corner_tab: Node) -> void:
+	for tab in l_tabs:
+		if is_instance_valid(tab) and tab.has_method("set_l_shape_corner"):
+			tab.set_l_shape_corner(tab == corner_tab)
+
+# Reset corner flags on all player tabs when no L-shape exists.
+func _clear_corner_flags(player_tabs: Array) -> void:
+	for tab in player_tabs:
+		if is_instance_valid(tab) and tab.has_method("set_l_shape_corner"):
+			tab.set_l_shape_corner(false)
 
 func _is_l_corner(corner: Vector2i, arm1: Vector2i, arm2: Vector2i) -> bool:
 	# Both arms must be at distance 1 from corner

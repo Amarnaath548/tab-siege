@@ -34,6 +34,13 @@ func _ready() -> void:
 	_setup_sprite()
 	queue_redraw()
 
+func _add_shake_trauma(amount: float) -> void:
+	if get_tree() == null:
+		return
+	var battle := get_tree().root.find_child("Battle", true, false)
+	if battle and battle.has_method("add_shake_trauma"):
+		battle.add_shake_trauma(amount)
+
 func _setup_sprite() -> void:
 	if _sprite == null:
 		_sprite = Sprite2D.new()
@@ -98,6 +105,7 @@ func _trigger_impact() -> void:
 	var synth := get_node_or_null("/root/AudioSynth")
 	if synth:
 		synth.play_strike()
+	_add_shake_trauma(0.40)
 
 	if is_instance_valid(target_node) and target_node.has_method("take_damage"):
 		target_node.take_damage(damage, faction)

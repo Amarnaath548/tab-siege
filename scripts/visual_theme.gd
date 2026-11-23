@@ -31,6 +31,7 @@ const GREEN: Color = Color(0.298, 0.878, 0.702, 1.0)  # #4CE0B3
 const AMBER: Color = Color(1.0, 0.776, 0.361, 1.0)    # #FFC65C
 const GOLD: Color = AMBER                              # Focus accent alias
 const CRIMSON: Color = PINK                            # Rival accent alias
+const EMERALD: Color = GREEN                           # L-shape regeneration alias
 
 # --- Fonts -------------------------------------------------------------------
 

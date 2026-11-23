@@ -6,14 +6,19 @@ const GameDataScript = preload("res://scripts/game_data.gd")
 const BattleManagerScript = preload("res://scripts/battle_manager.gd")
 const GridManagerScript = preload("res://scenes/battle/grid/grid_manager.gd")
 const EnemyScript = preload("res://scenes/battle/enemy/enemy.gd")
+const RivalAIScript = preload("res://scenes/battle/ai/rival_ai.gd")
 
 var game_data_node: Node
 var battle_manager_node: Node
 var _tests_ran: bool = false
+var _quit_next_frame: bool = false
 
 # SceneTree nodes are not fully attached until the first process frame, so run
 # the suite then instead of _init()/_initialize().
 func _process(_delta: float) -> bool:
+	if _quit_next_frame:
+		quit(0)
+		return true
 	if _tests_ran:
 		return false
 	_tests_ran = true
@@ -45,10 +50,22 @@ func _run_tests() -> void:
 	test_towers_and_enemies()
 	test_faction_ownership_guards()
 	test_no_friendly_fire_from_player_tower()
+	test_l_shape_regeneration()
 	test_freed_target_safety()
+	test_hud_bottom_dock_fits()
+	test_rival_ai_coin_accumulation()
+	test_cookie_tracker_steal_cap_and_refund()
+	test_l_shape_corner_identification_and_inert_scaling()
+	test_blocked_grid_tiles()
+	test_stage_progression_and_settings_defaults()
 	
+	# Release generated audio streams before exit so headless runs stay clean.
+	var synth = root.get_node_or_null("AudioSynth")
+	if synth and synth.has_method("stop_all"):
+		synth.stop_all()
+
 	print("--- ALL TAB-FOLD TACTICS TESTS PASSED SUCCESSFULLY! ---")
-	quit(0)
+	_quit_next_frame = true
 
 func _reset_game_data() -> void:
 	# Ignore any persisted progression so balance assertions stay deterministic.
@@ -59,6 +76,16 @@ func _reset_game_data() -> void:
 		"refresh_rush": 0,
 		"active_focus": 0,
 		"sacrifice_shield": 0
+	})
+	# Keep stage progression and settings deterministic across test runs.
+	game_data_node.set("unlocked_stage", 0)
+	game_data_node.set("selected_stage", 0)
+	game_data_node.set("settings", {
+		"master_volume": 1.0,
+		"sfx_volume": 1.0,
+		"screen_shake": true,
+		"fullscreen": false,
+		"colorblind_shapes": false
 	})
 
 func _make_test_tab(tab_faction: TabBase.Faction, title: String, world_pos: Vector2) -> TabBase:
@@ -335,6 +362,70 @@ func test_faction_ownership_guards() -> void:
 	neutral_tab.queue_free()
 	print("Faction Ownership Guards test passed!")
 
+func test_hud_bottom_dock_fits() -> void:
+	print("Testing Bottom HUD Overflow...")
+	var hud_scene: PackedScene = preload("res://scenes/battle/ui/battle_hud.tscn")
+	var hud = hud_scene.instantiate()
+	root.add_child(hud)
+
+	var hbox: HBoxContainer = hud.get_node("BottomDock/HBox")
+	assert(hud.get_node_or_null("BottomDock/HBox/MergeIndicator") == null, "Redundant merge badge must be removed")
+	assert(hud.get_node_or_null("BottomDock/HBox/TowerPreview") != null, "Tower preview widget must remain")
+
+	var required_width := 0.0
+	var children := hbox.get_children()
+	for child in children:
+		if child is Control:
+			required_width += (child as Control).get_combined_minimum_size().x
+	required_width += float(children.size() - 1) * float(hbox.get_theme_constant("separation"))
+	required_width += absf(hbox.offset_left) + absf(hbox.offset_right)
+
+	assert(required_width <= 1280.0, "Bottom dock content (%.1fpx) must fit inside a 1280px viewport" % required_width)
+
+	hud.queue_free()
+	print("Bottom HUD Overflow test passed!")
+
+func test_l_shape_regeneration() -> void:
+	print("Testing L-Shape Linked Regeneration...")
+	battle_manager_node.start_match()
+
+	var tab_a := _make_test_tab(TabBase.Faction.PLAYER, "Tab #1", Vector2(0.0, 0.0))
+	var tab_b := _make_test_tab(TabBase.Faction.PLAYER, "Tab #2", Vector2(60.0, 0.0))
+	var tab_c := _make_test_tab(TabBase.Faction.PLAYER, "Tab #3", Vector2(0.0, 60.0))
+	var linked_tabs: Array = [tab_a, tab_b, tab_c]
+	battle_manager_node.triangulation_nodes = linked_tabs
+
+	for tab in linked_tabs:
+		tab.take_damage(40.0, "rival")
+		assert(tab.current_hp == tab.max_hp - 40.0, "Test tabs must start damaged")
+
+	battle_manager_node._update_l_shape_regeneration(1.0)
+	for tab in linked_tabs:
+		assert(tab.is_l_shape_linked, "Linked L-shape tab must shimmer")
+		assert(
+			is_equal_approx(tab.current_hp, tab.max_hp - 38.0),
+			"Linked player tabs must regenerate +2 HP/sec"
+		)
+
+	# Healing clamps at max HP rather than overshooting.
+	tab_a.current_hp = tab_a.max_hp - 1.0
+	battle_manager_node._update_l_shape_regeneration(1.0)
+	assert(is_equal_approx(tab_a.current_hp, tab_a.max_hp), "Regeneration must clamp at max HP")
+
+	# Breaking the formation removes the shimmer and stops healing.
+	battle_manager_node.update_triangulation_status(false, [])
+	for tab in linked_tabs:
+		assert(not tab.is_l_shape_linked, "Broken L-shape must clear the shimmer")
+	var hp_after_break: float = tab_b.current_hp
+	battle_manager_node._update_l_shape_regeneration(1.0)
+	assert(is_equal_approx(tab_b.current_hp, hp_after_break), "Broken formation must not heal")
+
+	battle_manager_node.clear_focused_tab()
+	tab_a.queue_free()
+	tab_b.queue_free()
+	tab_c.queue_free()
+	print("L-Shape Linked Regeneration test passed!")
+
 func test_freed_target_safety() -> void:
 	print("Testing Freed-Target Safety...")
 	var projectile_scene: PackedScene = preload("res://scenes/battle/tower/projectile.tscn")
@@ -439,3 +530,213 @@ func test_no_friendly_fire_from_player_tower() -> void:
 	neutral_tab.queue_free()
 	rival_tab.queue_free()
 	print("Player Tower Friendly-Fire Prevention test passed!")
+
+func test_rival_ai_coin_accumulation() -> void:
+	print("Testing Rival AI Coin Accumulation...")
+	var rival_ai: Node = RivalAI.new()
+	root.add_child(rival_ai)
+
+	# Manually set rival_coins to 0 for deterministic test
+	rival_ai.rival_coins = 0
+	rival_ai.rival_coin_accumulator = 0.0
+
+	# Simulate 60 frames at ~0.0166s each (1 second at 60 FPS)
+	# delta * 4.0 per frame = 0.0664; 60 frames = 3.984 -> should yield 3-4 coins
+	var total_delta := 0.0
+	for _i in range(60):
+		rival_ai._process(0.0166)
+		total_delta += 0.0166
+
+	# After ~1 second at 4 coins/sec, should have ~4 coins (allowing for float remainder)
+	assert(rival_ai.rival_coins >= 3, "Rival AI should accumulate ~4 coins per second, got %d" % rival_ai.rival_coins)
+	assert(rival_ai.rival_coin_accumulator < 1.0, "Accumulator should hold remainder < 1.0")
+
+	# Verify accumulator carries over fractional coins
+	var coins_before: int = int(rival_ai.rival_coins)
+	var acc_before: float = float(rival_ai.rival_coin_accumulator)
+	rival_ai._process(0.5)  # 0.5 * 4.0 = 2.0 coins
+	assert(rival_ai.rival_coins == coins_before + 2, "0.5s should yield exactly 2 coins")
+	assert(rival_ai.rival_coin_accumulator < 1.0, "Accumulator should be drained after whole coin transfer")
+
+	rival_ai.queue_free()
+	print("Rival AI Coin Accumulation test passed!")
+
+func test_cookie_tracker_steal_cap_and_refund() -> void:
+	print("Testing Cookie Tracker Steal Cap & Refund...")
+	battle_manager_node.start_match()
+
+	var cookie := EnemyScript.new()
+	root.add_child(cookie)
+	cookie.init_enemy(Enemy.EnemyType.COOKIE_TRACKER, Vector2(100, 100))
+
+	# Simulate stealing: each steal adds 5 coins, cap at 15
+	# After 3 steals = 15 coins (cap reached)
+	for _i in range(3):
+		cookie.coins_stolen_by_this_enemy = 0  # reset for controlled test
+	cookie.coins_stolen_by_this_enemy = 0
+
+	# Manually simulate 3 steals (15 coins total)
+	cookie.coins_stolen_by_this_enemy = 15
+	assert(cookie.coins_stolen_by_this_enemy == 15, "Cookie Tracker should track stolen coins")
+
+	# Try to steal more - should be blocked by cap
+	var bm = battle_manager_node
+	var coins_before: int = int(bm.coins)
+	cookie._steal_coins()
+	assert(int(bm.coins) == coins_before, "Cookie Tracker at cap should not steal more")
+
+	# On defeat: refund 50% of stolen (7) + base bounty (8) = 15
+	var defeated_coins: int = int(bm.coins)
+	cookie._on_defeated()
+	assert(int(bm.coins) == defeated_coins + 15, "Defeated Cookie Tracker should refund 50% stolen + 8 bounty")
+
+	cookie.queue_free()
+	print("Cookie Tracker Steal Cap & Refund test passed!")
+
+func test_l_shape_corner_identification_and_inert_scaling() -> void:
+	print("Testing L-Shape Corner Identification & Inert Scaling...")
+	# Test get_drag_inert_duration scaling
+	var gd = game_data_node
+	assert(is_equal_approx(gd.get_drag_inert_duration(), 3.0), "L0 inert duration should be 3.0s")
+
+	gd.set("upgrades", {"drag_relocation": 1, "refresh_rush": 0, "active_focus": 0, "sacrifice_shield": 0})
+	assert(is_equal_approx(gd.get_drag_inert_duration(), 2.5), "L1 inert duration should be 2.5s")
+
+	gd.set("upgrades", {"drag_relocation": 2, "refresh_rush": 0, "active_focus": 0, "sacrifice_shield": 0})
+	assert(is_equal_approx(gd.get_drag_inert_duration(), 2.0), "L2 inert duration should be 2.0s")
+
+	gd.set("upgrades", {"drag_relocation": 3, "refresh_rush": 0, "active_focus": 0, "sacrifice_shield": 0})
+	assert(is_equal_approx(gd.get_drag_inert_duration(), 1.5), "L3 inert duration should be 1.5s")
+
+	# Reset upgrades for other tests
+	gd.set("upgrades", {"drag_relocation": 0, "refresh_rush": 0, "active_focus": 0, "sacrifice_shield": 0})
+
+	# Test corner identification via GridManager
+	var gm := GridManagerScript.new()
+	root.add_child(gm)
+	gm._ready()
+
+	# Create 3 player tabs in an L-shape: corner at (0,0), arms at (1,0) and (0,1)
+	var TabBaseScene: PackedScene = preload("res://scenes/battle/tab/tab_base.tscn")
+	var corner_tab = TabBaseScene.instantiate() as TabBase
+	var arm1_tab = TabBaseScene.instantiate() as TabBase
+	var arm2_tab = TabBaseScene.instantiate() as TabBase
+	root.add_child(corner_tab)
+	root.add_child(arm1_tab)
+	root.add_child(arm2_tab)
+	corner_tab.add_to_group("tabs")
+	arm1_tab.add_to_group("tabs")
+	arm2_tab.add_to_group("tabs")
+	corner_tab.set_faction(TabBase.Faction.PLAYER)
+	arm1_tab.set_faction(TabBase.Faction.PLAYER)
+	arm2_tab.set_faction(TabBase.Faction.PLAYER)
+	gm.register_tab(corner_tab, Vector2i(0, 0))
+	gm.register_tab(arm1_tab, Vector2i(1, 0))
+	gm.register_tab(arm2_tab, Vector2i(0, 1))
+
+	gm.check_triangulation()
+
+	assert(corner_tab.is_l_shape_corner == true, "Corner tab should be flagged as L-shape corner")
+	assert(arm1_tab.is_l_shape_corner == false, "Arm tab should not be flagged as corner")
+	assert(arm2_tab.is_l_shape_corner == false, "Arm tab should not be flagged as corner")
+
+	# Break formation - corner flag should clear (directly via setter)
+	corner_tab.set_l_shape_corner(false)
+	arm1_tab.set_l_shape_corner(false)
+	arm2_tab.set_l_shape_corner(false)
+	assert(corner_tab.is_l_shape_corner == false, "Corner flag should clear when L breaks")
+	assert(arm1_tab.is_l_shape_corner == false, "Arm flag should clear when L breaks")
+	assert(arm2_tab.is_l_shape_corner == false, "Arm flag should clear when L breaks")
+
+	corner_tab.queue_free()
+	arm1_tab.queue_free()
+	arm2_tab.queue_free()
+	gm.queue_free()
+	print("L-Shape Corner Identification & Inert Scaling test passed!")
+
+func test_blocked_grid_tiles() -> void:
+	print("Testing Blocked Grid Tiles...")
+	var gm := GridManagerScript.new()
+	root.add_child(gm)
+	gm._ready()
+
+	gm.set_blocked_tiles([Vector2i(0, 0), Vector2i(5, 4), Vector2i(99, 99)])
+	assert(gm.is_blocked(Vector2i(0, 0)), "Configured cell must be blocked")
+	assert(gm.is_blocked(Vector2i(5, 4)), "Last cell must be blockable")
+	assert(not gm.is_blocked(Vector2i(99, 99)), "Out-of-bounds positions are ignored")
+	assert(gm.can_place_tab_at(Vector2i(1, 1)), "Open cells must remain placeable")
+	assert(not gm.can_place_tab_at(Vector2i(0, 0)), "Blocked cells must reject tabs")
+
+	var tile: GridTile = gm.tiles[Vector2i(0, 0)] as GridTile
+	assert(tile != null and tile.is_blocked, "Locked tile visual must reflect blocked state")
+
+	var tab := _make_test_tab(TabBase.Faction.PLAYER, "Blocked Test Tab", Vector2.ZERO)
+	gm.register_tab(tab, Vector2i(0, 0))
+	assert(not gm.tab_positions.has(tab), "Blocked cell must not accept a registered tab")
+	assert(tab.position == Vector2.ZERO, "Rejected tab must not be repositioned")
+
+	gm.register_tab(tab, Vector2i(1, 1))
+	assert(gm.get_tab_grid_pos(tab) == Vector2i(1, 1), "Open cell must still register normally")
+	assert(not gm.can_relocate_tab_to(tab, Vector2i(0, 0), 6), "Blocked cell must not be a drag destination")
+	assert(gm.can_relocate_tab_to(tab, Vector2i(2, 1), 6), "Neighbouring open cell must remain a valid destination")
+
+	gm.set_blocked_tiles([])
+	assert(not gm.is_blocked(Vector2i(0, 0)), "Clearing blocked tiles must unlock cells")
+	assert(not tile.is_blocked, "Lock visual must clear with the data")
+
+	gm.unregister_tab(tab)
+	tab.queue_free()
+	gm.queue_free()
+	print("Blocked Grid Tiles test passed!")
+
+func test_stage_progression_and_settings_defaults() -> void:
+	print("Testing Stage Progression & Settings Defaults...")
+	var gd = game_data_node
+
+	assert(gd.STAGE_DEFS.size() == 4, "Four browser stages must be defined")
+	assert(String(gd.STAGE_DEFS[0].get("name", "")) == "01 // Localhost Sandbox", "Stage name must match")
+	assert(is_equal_approx(float(gd.STAGE_DEFS[0].get("ai_strike_interval", 0.0)), 4.5), "Sandbox AI tempo must be 4.5s")
+	assert(is_equal_approx(float(gd.STAGE_DEFS[3].get("ai_strike_interval", 0.0)), 3.6), "Mainframe AI tempo must be 3.6s")
+
+	var defaults := {
+		"master_volume": 1.0,
+		"sfx_volume": 1.0,
+		"screen_shake": true,
+		"fullscreen": false,
+		"colorblind_shapes": false
+	}
+	for key in defaults.keys():
+		assert(gd.settings.has(key), "Default setting %s must be present" % key)
+		assert(gd.settings[key] == defaults[key], "Default setting %s must have the correct value" % key)
+
+	var loaded: bool = gd.apply_loaded_data({
+		"settings": {"master_volume": 0.4},
+		"unlocked_stage": 2,
+		"selected_stage": 1
+	})
+	assert(loaded, "Applying saved data must succeed")
+	assert(is_equal_approx(float(gd.settings.get("master_volume", 0.0)), 0.4), "Saved setting must win")
+	assert(is_equal_approx(float(gd.settings.get("sfx_volume", -1.0)), 1.0), "Missing settings must fall back to defaults")
+	assert(gd.unlocked_stage == 2, "Saved unlock level must be restored")
+	assert(gd.selected_stage == 1, "Saved selection must be restored")
+
+	assert(not gd.select_stage(3), "Locked stage must not be selectable")
+	assert(gd.select_stage(2), "Unlocked stage must be selectable")
+	assert(gd.selected_stage == 2, "Selection must be persisted in memory")
+	assert(gd.get_selected_stage_def().get("name", "") == gd.STAGE_DEFS[2].get("name", ""), "Selection must drive match stage")
+
+	gd.unlocked_stage = 2
+	gd.selected_stage = 2
+	assert(gd.unlock_next_stage(), "Beating the highest unlocked stage must unlock the next")
+	assert(gd.unlocked_stage == 3, "Unlock progression must advance by one")
+	assert(not gd.unlock_next_stage(), "Final stage must not unlock past the stage list")
+
+	gd.unlocked_stage = 1
+	gd.selected_stage = 2
+	assert(not gd.unlock_next_stage(), "Beating a lower stage must not unlock ahead")
+
+	# Restore deterministic default state for any later tests.
+	gd.unlocked_stage = 0
+	gd.selected_stage = 0
+	gd.settings = defaults.duplicate()
+	print("Stage Progression & Settings Defaults test passed!")

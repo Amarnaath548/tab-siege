@@ -16,6 +16,14 @@ signal match_ended(victory: bool, reason: String)
 const BASE_MATCH_DURATION: float = 180.0 # 3 minutes
 const TRIANGULATION_TARGET_TIME: float = 30.0 # 30 seconds hold
 const TOWER_COST: int = 20
+const L_SHAPE_HEAL_PER_SECOND: float = 2.0
+
+# Centralized combat & economy constants
+const PLAYER_STRIKE_COST: int = 15
+const PLAYER_STRIKE_DAMAGE: float = 25.0
+const RIVAL_STRIKE_DAMAGE: float = 18.0
+const ENEMY_KILL_BOUNTY: int = 8
+const NEUTRAL_CAPTURE_BONUS: int = 10
 
 var is_match_active: bool = false
 var match_time_remaining: float = BASE_MATCH_DURATION
@@ -49,6 +57,9 @@ func _process(delta: float) -> void:
 		clear_focused_tab()
 	if pending_focus_tab != null and not is_instance_valid(pending_focus_tab):
 		pending_focus_tab = null
+
+	# Reward a maintained L-shape formation with slow allied regeneration.
+	_update_l_shape_regeneration(delta)
 
 	# Tick match countdown timer (3 minutes)
 	match_time_remaining = maxf(0.0, match_time_remaining - delta)
@@ -110,6 +121,7 @@ func start_match() -> void:
 	focus_transition_timer = 0.0
 	is_triangulation_holding = false
 	triangulation_hold_time = 0.0
+	_clear_l_shape_links()
 	triangulation_nodes.clear()
 	coin_tick_accumulator = 0.0
 
@@ -145,6 +157,8 @@ func can_sacrifice_tab(tab: Variant, grid: Node = null) -> bool:
 	if gm != null and "tiles" in gm:
 		var empty_count := 0
 		for cell_pos in gm.tiles.keys():
+			if gm.has_method("is_blocked") and gm.is_blocked(cell_pos):
+				continue
 			if gm.has_method("get_tab_at") and gm.get_tab_at(cell_pos) == null:
 				empty_count += 1
 		if empty_count < 3:
@@ -261,32 +275,59 @@ func use_refresh_rush_charge() -> bool:
 	refresh_charges_changed.emit(refresh_rush_charges, max_refresh_rush_charges)
 	return true
 
+# Heal only valid, living player tabs that are currently part of the L-shape.
+# Damaged or enemy tabs are skipped, and no tower fire is redirected here.
+func _update_l_shape_regeneration(delta: float) -> void:
+	for tab in triangulation_nodes:
+		if not is_instance_valid(tab) or tab.is_queued_for_deletion():
+			continue
+		if not tab.has_method("is_player") or not tab.is_player():
+			continue
+		if tab.has_method("is_alive") and not tab.is_alive():
+			continue
+		if tab.has_method("set_l_shape_linked"):
+			tab.set_l_shape_linked(true)
+		if tab.has_method("heal"):
+			tab.heal(L_SHAPE_HEAL_PER_SECOND * delta)
+
+func _clear_l_shape_links() -> void:
+	for tab in triangulation_nodes:
+		if is_instance_valid(tab) and tab.has_method("set_l_shape_linked"):
+			tab.set_l_shape_linked(false)
+
 func update_triangulation_status(is_l_formed: bool, l_tabs: Array) -> void:
 	if not is_match_active:
 		return
 	
 	var synth = _get_audio_synth()
 	if is_l_formed:
+		_clear_l_shape_links()
 		triangulation_nodes = l_tabs
+		for tab in triangulation_nodes:
+			if is_instance_valid(tab) and tab.has_method("set_l_shape_linked"):
+				tab.set_l_shape_linked(true)
 		if not is_triangulation_holding:
 			is_triangulation_holding = true
 			if synth:
 				synth.play_triangulation_start()
 	else:
+		_clear_l_shape_links()
 		if is_triangulation_holding:
 			is_triangulation_holding = false
 			# Reset hold timer when formation is broken
 			triangulation_hold_time = 0.0
-			triangulation_nodes.clear()
 			triangulation_hold_updated.emit(0.0, TRIANGULATION_TARGET_TIME)
 			if synth:
 				synth.play_triangulation_lost()
+		triangulation_nodes.clear()
 
 func end_match(victory: bool, reason: String) -> void:
 	if not is_match_active:
 		return
 	is_match_active = false
 	is_triangulation_holding = false
+	_clear_l_shape_links()
+	triangulation_nodes.clear()
 	
 	var synth = _get_audio_synth()
 	var gd = _get_game_data()
@@ -300,6 +341,7 @@ func end_match(victory: bool, reason: String) -> void:
 		pins_earned = clampi(pins_earned, 1, 3)
 		if gd:
 			gd.record_battle_result(true, pins_earned)
+			gd.unlock_next_stage()
 		if synth:
 			synth.play_victory()
 	else:

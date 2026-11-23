@@ -25,6 +25,8 @@ enum Faction {
 var current_hp: float = 100.0
 var is_active_focused: bool = false
 var is_mouse_hover: bool = false
+var is_l_shape_linked: bool = false # true while part of a valid L-shape formation
+var is_l_shape_corner: bool = false # true when this tab is the L-tromino vertex (corner)
 
 # Drag state with 10-pixel deadzone
 var is_dragging: bool = false
@@ -90,6 +92,54 @@ static func _load_atlas(filename: String) -> Texture2D:
 			return load(p) as Texture2D
 	return null
 
+# Spawn transient effects inside the shaken gameplay container when a battle is
+# present. Standalone test tabs fall back to their current parent.
+func _get_world_parent() -> Node:
+	if get_tree() == null:
+		return get_parent()
+	var battle := get_tree().root.find_child("Battle", true, false)
+	if battle:
+		var world_container := battle.get_node_or_null("WorldContainer")
+		if world_container:
+			return world_container
+	if get_tree().current_scene:
+		return get_tree().current_scene
+	return get_parent()
+
+func _add_shake_trauma(amount: float) -> void:
+	if get_tree() == null:
+		return
+	var battle := get_tree().root.find_child("Battle", true, false)
+	if battle and battle.has_method("add_shake_trauma"):
+		battle.add_shake_trauma(amount)
+
+func _colorblind_shapes_enabled() -> bool:
+	var gd = get_node_or_null("/root/GameData") if is_inside_tree() else null
+	return gd != null and bool(gd.settings.get("colorblind_shapes", false))
+
+func _draw_triangle(center: Vector2, radius: float, color: Color) -> void:
+	var pts := PackedVector2Array()
+	pts.append(center + Vector2(0.0, -radius))
+	pts.append(center + Vector2(radius, radius * 0.8))
+	pts.append(center + Vector2(-radius, radius * 0.8))
+	draw_colored_polygon(pts, color)
+
+func _draw_square(center: Vector2, half_size: float, color: Color) -> void:
+	var pts := PackedVector2Array()
+	pts.append(center + Vector2(-half_size, -half_size))
+	pts.append(center + Vector2(half_size, -half_size))
+	pts.append(center + Vector2(half_size, half_size))
+	pts.append(center + Vector2(-half_size, half_size))
+	draw_colored_polygon(pts, color)
+
+func _draw_diamond(center: Vector2, radius: float, color: Color) -> void:
+	var pts := PackedVector2Array()
+	pts.append(center + Vector2(0.0, -radius))
+	pts.append(center + Vector2(radius, 0.0))
+	pts.append(center + Vector2(0.0, radius))
+	pts.append(center + Vector2(-radius, 0.0))
+	draw_colored_polygon(pts, color)
+
 func _setup_sprites() -> void:
 	if _pin_sprite == null:
 		_pin_sprite = get_node_or_null("PinSprite") as Sprite2D
@@ -142,7 +192,8 @@ func _update_visual_nodes() -> void:
 
 	if _shield_sprite:
 		if is_shielded():
-			_shield_sprite.visible = true
+			# Colorblind mode swaps the round shield sprite for a drawn square.
+			_shield_sprite.visible = not _colorblind_shapes_enabled()
 			var pulse: float = (sin(Time.get_ticks_msec() * 0.008) + 1.0) * 0.5
 			_shield_sprite.modulate = Color.WHITE
 			_shield_sprite.scale = _shield_base_scale * (1.0 + pulse * 0.055)
@@ -209,6 +260,36 @@ func is_alive() -> bool: return current_hp > 0.0
 func can_generate_coins() -> bool:
 	return is_player() and is_active_focused and not is_inert() and refresh_coin_penalty_timer <= 0.0
 
+# L-shape regeneration is a cooperative buff; only linked player tabs shimmer.
+func set_l_shape_linked(linked: bool) -> void:
+	if is_l_shape_linked == linked:
+		return
+	is_l_shape_linked = linked
+	queue_redraw()
+
+# Mark this tab as the L-tromino vertex (corner) or clear the flag.
+func set_l_shape_corner(corner: bool) -> void:
+	if is_l_shape_corner == corner:
+		return
+	is_l_shape_corner = corner
+	queue_redraw()
+
+# Set/cancel the Rival AI lock-on reticle on this tab (0.6s telegraph before strike).
+var ai_lock_on: bool = false
+func set_ai_lock_on(active: bool) -> void:
+	if ai_lock_on == active:
+		return
+	ai_lock_on = active
+	queue_redraw()
+
+func heal(amount: float) -> void:
+	if amount <= 0.0 or not is_alive():
+		return
+	if current_hp >= max_hp:
+		return
+	current_hp = minf(max_hp, current_hp + amount)
+	queue_redraw()
+
 func set_focused(focused: bool) -> void:
 	# Only player-owned tabs can carry Active Tab Focus, even if a caller tries
 	# to force it directly.
@@ -223,6 +304,10 @@ func set_focused(focused: bool) -> void:
 
 func _process(delta: float) -> void:
 	_update_visual_nodes()
+
+	# Drive the emerald border shimmer while this tab is part of an L-shape.
+	if is_l_shape_linked and is_player():
+		queue_redraw()
 
 	var hovered := is_player() and not is_dragging and Rect2(Vector2(-48, -40), Vector2(96, 80)).has_point(to_local(get_global_mouse_position()))
 	if hovered != is_mouse_hover:
@@ -354,6 +439,12 @@ func execute_refresh_rush() -> void:
 	if not bm.use_refresh_rush_charge():
 		return
 
+	# Defensive cleanse: cancel any pending rival strike telegraph targeting this tab
+	var battle_node := get_tree().root.find_child("Battle", true, false)
+	var rival_ai := battle_node.get_node_or_null("RivalAI") if battle_node else null
+	if rival_ai and rival_ai.has_method("cancel_telegraph_for_tab"):
+		rival_ai.cancel_telegraph_for_tab(self)
+
 	var synth = get_node_or_null("/root/AudioSynth")
 	if synth:
 		synth.play_refresh_rush()
@@ -385,7 +476,7 @@ func _launch_mini_cursor_strike() -> void:
 	var target: TabBase = rival_tabs[randi() % rival_tabs.size()]
 	var strike: CursorStrike = CursorStrikeScene.instantiate()
 	strike.init_strike(target, 12.0, "player", true, is_active_focused)
-	get_tree().current_scene.add_child(strike)
+	_get_world_parent().add_child(strike)
 
 func merge_available_towers() -> void:
 	merge_cascade()
@@ -475,8 +566,8 @@ func _end_drag(drop_mouse_pos: Vector2) -> void:
 		position = current_pos
 		var pos_tween := create_tween()
 		pos_tween.tween_property(self, "position", target_pos, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		# Trigger 3-second inert downtime and 15-second cooldown
-		inert_timer = 3.0
+		# Trigger inert downtime (scaled by drag_relocation upgrade) and cooldown
+		inert_timer = gd.get_drag_inert_duration() if gd else 3.0
 		drag_cooldown_timer = cooldown
 		var synth = get_node_or_null("/root/AudioSynth")
 		if synth:
@@ -538,6 +629,7 @@ func _on_close_sacrifice_clicked() -> void:
 		grid_manager.unregister_tab(self)
 
 	_spawn_death_particles()
+	_add_shake_trauma(0.55)
 	tab_sacrificed.emit(self)
 	queue_free()
 
@@ -581,24 +673,10 @@ func take_damage(amount: float, attacker_faction: String) -> void:
 		_on_captured(attacker_faction)
 
 func _on_tab_death() -> void:
-	_screen_shake()
 	_spawn_death_particles()
 	var synth = get_node_or_null("/root/AudioSynth")
 	if synth and synth.has_method("play_tab_destroyed"):
 		synth.play_tab_destroyed()
-
-func _screen_shake() -> void:
-	var battle_node: Node2D = get_node_or_null("/root/Main/ContentHolder/Battle") as Node2D
-	if battle_node == null and get_tree() != null and get_tree().root != null:
-		battle_node = get_tree().root.find_child("Battle", true, false) as Node2D
-	if battle_node == null:
-		return
-	var orig: Vector2 = battle_node.position
-	var shake_tween := create_tween()
-	shake_tween.tween_property(battle_node, "position", orig + Vector2(randf_range(-5, 5), randf_range(-5, 5)), 0.03)
-	shake_tween.tween_property(battle_node, "position", orig + Vector2(randf_range(-3, 3), randf_range(-3, 3)), 0.03)
-	shake_tween.tween_property(battle_node, "position", orig + Vector2(randf_range(-2, 2), randf_range(-2, 2)), 0.03)
-	shake_tween.tween_property(battle_node, "position", orig, 0.04)
 
 func _spawn_death_particles() -> void:
 	var particles := CPUParticles2D.new()
@@ -615,7 +693,7 @@ func _spawn_death_particles() -> void:
 	particles.scale_amount_max = 4.5
 	particles.color = Color(1.0, 0.4, 0.3) if is_rival() else Color(0.3, 0.8, 1.0)
 	particles.global_position = global_position
-	var parent_node := get_parent() if get_parent() else get_tree().current_scene
+	var parent_node := _get_world_parent()
 	if parent_node:
 		parent_node.add_child(particles)
 		particles.emitting = true
@@ -627,10 +705,32 @@ func _on_captured(by_faction: String) -> void:
 	set_faction(new_f)
 	if by_faction == "player":
 		tab_title = _generate_player_tab_title()
+		# Neutral tab capture reward: bonus coins + floating popup
+		var bm = get_node_or_null("/root/BattleManager")
+		if bm:
+			bm.add_coins(bm.NEUTRAL_CAPTURE_BONUS)
+			_show_capture_popup("+10 CAPTURE!")
 	tab_captured.emit(self, by_faction)
 	if grid_manager:
 		grid_manager.check_triangulation()
 	queue_redraw()
+
+func _show_capture_popup(text: String) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.add_theme_font_override("font", VisualThemeLib.ui_text_font())
+	lbl.add_theme_color_override("font_color", VisualThemeLib.EMERALD)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.position = global_position + Vector2(-30, -40)
+	lbl.z_index = 35
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_get_world_parent().add_child(lbl)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lbl, "position:y", lbl.position.y - 24.0, 0.8)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.8)
+	tw.chain().tween_callback(lbl.queue_free)
 
 func _generate_player_tab_title() -> String:
 	var existing_numbers: Array[int] = []
@@ -694,6 +794,7 @@ func _draw() -> void:
 	var tab_h: float = 80.0
 	var rect := Rect2(-tab_w * 0.5, -tab_h * 0.5, tab_w, tab_h)
 	var radius := 10.0
+	var colorblind_shapes := _colorblind_shapes_enabled()
 
 	# Faction-tinted glass palette.
 	var accent: Color
@@ -715,10 +816,18 @@ func _draw() -> void:
 
 	var border_col := VisualThemeLib.with_alpha(accent, 0.55)
 	var glow_color := accent if is_rival() or is_active_focused else COLOR_PLAYER
+	var l_shape_shimmer := 0.0
+	if is_l_shape_linked and is_player():
+		l_shape_shimmer = (sin(Time.get_ticks_msec() * 0.0055) + 1.0) * 0.5
 
 	# Soft shadow + ambient faction glow behind the card.
 	VisualThemeLib.draw_soft_shadow(self, rect, radius, VisualThemeLib.SHADOW, 8.0, 5)
 	VisualThemeLib.draw_glow(self, rect.get_center(), 42.0, VisualThemeLib.with_alpha(glow_color, 0.16), 9, 1.0)
+	if l_shape_shimmer > 0.0:
+		VisualThemeLib.draw_glow(
+			self, rect.get_center(), 46.0,
+			VisualThemeLib.with_alpha(VisualThemeLib.EMERALD, 0.08 + l_shape_shimmer * 0.08), 8, 1.0
+		)
 
 	# Active focus ring (drawn beneath the glass body).
 	if is_active_focused and is_player():
@@ -741,6 +850,57 @@ func _draw() -> void:
 	if is_mouse_hover and is_player() and not is_active_focused:
 		border_col = VisualThemeLib.with_alpha(COLOR_PLAYER, 0.85)
 	VisualThemeLib.draw_round_rect_outline(self, rect, radius, border_col, 1.6)
+	if l_shape_shimmer > 0.0:
+		VisualThemeLib.draw_round_rect_outline(
+			self, rect.grow(2.0), radius + 2.0,
+			VisualThemeLib.with_alpha(
+				VisualThemeLib.EMERALD, 0.34 + l_shape_shimmer * 0.42
+			), 1.8
+		)
+
+	# Emerald anchor/crown badge on the L-shape corner tab. Colorblind mode uses
+	# a diamond silhouette instead of the round crown.
+	if is_l_shape_corner and is_player():
+		var crown_pulse := (sin(Time.get_ticks_msec() * 0.008) + 1.0) * 0.5
+		var crown_center := Vector2(0.0, -tab_h * 0.5 + 10.0)
+		VisualThemeLib.draw_glow(
+			self, crown_center, 14.0 + crown_pulse * 4.0,
+			VisualThemeLib.with_alpha(VisualThemeLib.EMERALD, 0.35 + crown_pulse * 0.25), 8, 1.0
+		)
+		if colorblind_shapes:
+			_draw_diamond(crown_center, 7.0, VisualThemeLib.EMERALD)
+			VisualThemeLib.draw_round_rect_outline(
+				self, Rect2(crown_center - Vector2(7.0, 7.0), Vector2(14.0, 14.0)), 2.0,
+				VisualThemeLib.with_alpha(VisualThemeLib.TEXT_PRIMARY, 0.9), 1.2
+			)
+		else:
+			draw_circle(crown_center, 5.0, VisualThemeLib.EMERALD)
+			draw_circle(crown_center, 5.0, VisualThemeLib.with_alpha(VisualThemeLib.TEXT_PRIMARY, 0.9), false, 1.5, true)
+
+	# Colorblind shield badge: square instead of the circular shield sprite.
+	if colorblind_shapes and is_shielded():
+		var shield_center := Vector2(tab_w * 0.5 - 24.0, -tab_h * 0.5 + 14.0)
+		var shield_pulse := (sin(Time.get_ticks_msec() * 0.008) + 1.0) * 0.5
+		VisualThemeLib.draw_glow(
+			self, shield_center, 13.0 + shield_pulse * 3.0,
+			VisualThemeLib.with_alpha(VisualThemeLib.GREEN, 0.34 + shield_pulse * 0.20), 8, 1.0
+		)
+		_draw_square(shield_center, 6.0 + shield_pulse * 0.6, VisualThemeLib.GREEN)
+		VisualThemeLib.draw_round_rect_outline(
+			self, Rect2(shield_center - Vector2(7.0, 7.0), Vector2(14.0, 14.0)), 2.0,
+			VisualThemeLib.with_alpha(VisualThemeLib.TEXT_PRIMARY, 0.88), 1.2
+		)
+
+	# Crimson lock-on reticle when Rival AI is telegraphing a strike on this tab.
+	if ai_lock_on:
+		var lock_pulse := (sin(Time.get_ticks_msec() * 0.015) + 1.0) * 0.5
+		var lock_r := 28.0 + lock_pulse * 6.0
+		VisualThemeLib.draw_glow(
+			self, Vector2.ZERO, lock_r,
+			VisualThemeLib.with_alpha(VisualThemeLib.CRIMSON, 0.30 + lock_pulse * 0.20), 10, 1.0
+		)
+		draw_circle(Vector2.ZERO, lock_r, VisualThemeLib.CRIMSON, false, 2.0, true)
+		draw_circle(Vector2.ZERO, lock_r * 0.5, VisualThemeLib.CRIMSON, false, 1.0, true)
 
 	# Header glass strip.
 	var header_rect := Rect2(
@@ -762,8 +922,11 @@ func _draw() -> void:
 		self, favicon_pos, 10.0,
 		VisualThemeLib.with_alpha(accent, 0.45), 6, 1.0
 	)
-	draw_circle(favicon_pos, 3.6, accent)
-	draw_circle(favicon_pos, 3.6, VisualThemeLib.BORDER_STRONG, false, 1.0, true)
+	if colorblind_shapes and is_rival():
+		_draw_triangle(favicon_pos, 6.0, accent)
+	else:
+		draw_circle(favicon_pos, 3.6, accent)
+		draw_circle(favicon_pos, 3.6, VisualThemeLib.BORDER_STRONG, false, 1.0, true)
 
 	# Tab title.
 	var font := VisualThemeLib.ui_text_font()

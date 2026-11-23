@@ -1,4 +1,4 @@
-[gd_scene load_steps=18 format=3 uid="uid://ci7m8v4q1n3p9"]
+[gd_scene load_steps=17 format=3 uid="uid://ci7m8v4q1n3p9"]
 
 [ext_resource type="Script" path="res://scenes/battle/ui/battle_hud.gd" id="1_hud"]
 
@@ -94,25 +94,6 @@ corner_radius_top_right = 10
 corner_radius_bottom_left = 10
 corner_radius_bottom_right = 10
 shadow_color = Color(1, 0.776, 0.361, 0.16)
-shadow_offset = Vector2(0, 4)
-shadow_size = 8
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_merge_badge"]
-content_margin_left = 10.0
-content_margin_top = 4.0
-content_margin_right = 10.0
-content_margin_bottom = 4.0
-bg_color = Color(0.078, 0.106, 0.18, 0.88)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.47, 0.60, 0.86, 0.30)
-corner_radius_top_left = 10
-corner_radius_top_right = 10
-corner_radius_bottom_left = 10
-corner_radius_bottom_right = 10
-shadow_color = Color(0, 0, 0, 0.34)
 shadow_offset = Vector2(0, 4)
 shadow_size = 8
 
@@ -384,16 +365,16 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 16.0
+offset_left = 12.0
 offset_top = 12.0
-offset_right = -16.0
+offset_right = -12.0
 offset_bottom = -12.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 14
+theme_override_constants/separation = 8
 
 [node name="CoinBadge" type="PanelContainer" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(130, 42)
+custom_minimum_size = Vector2(92, 42)
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_coin_badge")
 
@@ -401,23 +382,11 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_coin_badge")
 layout_mode = 2
 theme_override_colors/font_color = Color(0.918, 0.949, 1, 1)
 theme_override_font_sizes/font_size = 16
-text = "$60 Coins"
-horizontal_alignment = 1
-
-[node name="MergeIndicator" type="PanelContainer" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(140, 42)
-layout_mode = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_merge_badge")
-
-[node name="MergeLabel" type="Label" parent="BottomDock/HBox/MergeIndicator"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.918, 0.949, 1, 1)
-theme_override_font_sizes/font_size = 12
-text = "[Unit] ➔ [Upgraded]"
+text = "$60"
 horizontal_alignment = 1
 
 [node name="TowerPreview" type="PanelContainer" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(112, 42)
+custom_minimum_size = Vector2(104, 42)
 layout_mode = 2
 
 [node name="Icons" type="HBoxContainer" parent="BottomDock/HBox/TowerPreview"]
@@ -443,22 +412,22 @@ expand_mode = 3
 stretch_mode = 5
 
 [node name="BuyTowerBtn" type="Button" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(150, 42)
+custom_minimum_size = Vector2(148, 42)
 layout_mode = 2
-text = "+ BUY TOWER ($20)"
+text = "+ TOWER ($20) [B]"
 
 [node name="FocusBtn" type="Button" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(145, 42)
+custom_minimum_size = Vector2(112, 42)
 layout_mode = 2
-text = "((◎)) FOCUS (+50%)"
+text = "FOCUS [1-4]"
 
 [node name="StrikeBtn" type="Button" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(150, 42)
+custom_minimum_size = Vector2(152, 42)
 layout_mode = 2
-text = "☝ STRIKE ($15)"
+text = "STRIKE ($15) [SPACE]"
 
 [node name="RefreshRushBtn" type="Button" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(160, 42)
+custom_minimum_size = Vector2(148, 42)
 layout_mode = 2
 
 [node name="BtnLabel" type="Label" parent="BottomDock/HBox/RefreshRushBtn"]
@@ -470,7 +439,7 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 13
-text = "⟳ REFRESH (2/2)"
+text = "REFRESH [R] (2/2)"
 horizontal_alignment = 1
 vertical_alignment = 1
 
@@ -499,9 +468,9 @@ theme_override_font_sizes/font_size = 18
 text = "☆"
 
 [node name="AtlasBtn" type="Button" parent="BottomDock/HBox"]
-custom_minimum_size = Vector2(170, 42)
+custom_minimum_size = Vector2(96, 42)
 layout_mode = 2
-text = "🔖 BOOKMARK ATLAS"
+text = "ATLAS"
 
 [node name="EndModal" type="ColorRect" parent="."]
 visible = false

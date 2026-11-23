@@ -18,20 +18,47 @@ func _ready() -> void:
 		_players.append(p)
 	
 	_generate_all_sounds()
+	apply_volume_settings()
 
-func _play_sound(sound_name: String, pitch_scale: float = 1.0, volume_db: float = -4.0) -> void:
+# Apply persisted master/SFX settings to the master bus (bus 0).
+func apply_volume_settings() -> void:
+	var gd = get_node_or_null("/root/GameData")
+	var master: float = float(gd.settings.get("master_volume", 1.0)) if gd else 1.0
+	var sfx: float = float(gd.settings.get("sfx_volume", 1.0)) if gd else 1.0
+	var combined: float = clampf(master * sfx, 0.0001, 1.0)
+	AudioServer.set_bus_volume_db(0, linear_to_db(combined))
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_PREDELETE, NOTIFICATION_WM_CLOSE_REQUEST:
+			stop_all()
+
+# Stops every pooled player and releases generated streams. Also callable from
+# the headless test suite so no AudioStream objects survive it.
+func stop_all() -> void:
+	for p in _players:
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+	_sounds.clear()
+
+func _play_sound(sound_name: String, pitch_scale: float = 1.0, volume_db: float = -4.0, pitch_jitter: float = 0.0) -> void:
 	if not _sounds.has(sound_name):
 		return
 	var stream: AudioStreamWAV = _sounds[sound_name]
 	var player: AudioStreamPlayer = _players[_player_index]
 	_player_index = (_player_index + 1) % MAX_PLAYERS
+	var pitch: float = pitch_scale
+	if pitch_jitter > 0.0:
+		var jitter: float = clampf(pitch_jitter, 0.0, 1.0)
+		pitch = randf_range(1.0 - jitter, 1.0 + jitter)
 	player.stream = stream
-	player.pitch_scale = pitch_scale
+	player.pitch_scale = pitch
 	player.volume_db = volume_db
 	player.play()
 
 func play_click() -> void:
-	_play_sound("click", randf_range(0.95, 1.05), -6.0)
+	_play_sound("click", 1.0, -6.0, 0.04)
 
 func play_focus_switch() -> void:
 	_play_sound("focus_start", 1.0, -5.0)
@@ -49,7 +76,7 @@ func play_refresh_rush() -> void:
 	_play_sound("refresh", 1.0, -3.0)
 
 func play_strike() -> void:
-	_play_sound("strike", randf_range(0.9, 1.1), -3.0)
+	_play_sound("strike", 1.0, -3.0, 0.05)
 
 func play_sacrifice() -> void:
 	_play_sound("sacrifice", 1.0, -3.0)
@@ -73,10 +100,10 @@ func play_merge() -> void:
 	_play_sound("merge", 1.2, -4.0)
 
 func play_shoot() -> void:
-	_play_sound("shoot", randf_range(0.95, 1.05), -6.0)
+	_play_sound("shoot", 1.0, -6.0, 0.06)
 
 func play_hit() -> void:
-	_play_sound("hit", randf_range(0.9, 1.1), -5.0)
+	_play_sound("hit", 1.0, -5.0, 0.06)
 
 func play_tab_destroyed() -> void:
 	_play_sound("tab_destroyed", 1.0, -2.0)

@@ -51,8 +51,6 @@ var tutorial_container: PanelContainer
 @onready var focus_btn: Button = $BottomDock/HBox/FocusBtn
 @onready var refresh_btn: Button = $BottomDock/HBox/RefreshRushBtn
 @onready var atlas_dock_btn: Button = $BottomDock/HBox/AtlasBtn
-@onready var merge_indicator: PanelContainer = $BottomDock/HBox/MergeIndicator
-@onready var merge_label: Label = $BottomDock/HBox/MergeIndicator/MergeLabel
 @onready var tower_preview: PanelContainer = $BottomDock/HBox/TowerPreview
 @onready var tower_preview_icons: Array[TextureRect] = [
 	$BottomDock/HBox/TowerPreview/Icons/AdBlockerIcon,
@@ -106,6 +104,7 @@ func _ready() -> void:
 	_refresh_timer_text()
 	_update_build_button_state()
 	_update_tower_preview()
+	_setup_button_tooltips()
 
 func _process(delta: float) -> void:
 	_tower_preview_refresh -= delta
@@ -157,13 +156,6 @@ func _apply_glass_chrome() -> void:
 	address_pill.add_theme_stylebox_override("panel", url_style)
 
 	coin_badge_style()
-	merge_indicator.add_theme_stylebox_override(
-		"panel",
-		VisualThemeLib.glass_stylebox(
-			VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL, 0.86),
-			VisualThemeLib.with_alpha(VisualThemeLib.BORDER_SOFT, 0.36), 10, 1
-		)
-	)
 
 	_style_progress_bar(active_tab_hp_bar, VisualThemeLib.CYAN, VisualThemeLib.GLASS_FILL)
 	_style_progress_bar(tug_bar, VisualThemeLib.CYAN, VisualThemeLib.PINK)
@@ -304,7 +296,7 @@ func _on_button_hover(btn: Button, _accent: Color, hovering: bool) -> void:
 func _apply_fonts() -> void:
 	timer_label.add_theme_font_override("font", VisualThemeLib.mono_text_font())
 	timer_label.add_theme_font_size_override("font_size", 22)
-	for label in [focus_label, coins_label, hold_label, refresh_label, merge_label]:
+	for label in [focus_label, coins_label, hold_label, refresh_label]:
 		if label != null:
 			label.add_theme_font_override("font", VisualThemeLib.ui_text_font())
 
@@ -409,7 +401,7 @@ func _on_coins_changed(new_amount: int) -> void:
 	if _prev_coins >= 0 and new_amount > _prev_coins:
 		_show_floating_coins(new_amount - _prev_coins)
 	_prev_coins = new_amount
-	coins_label.text = "$%d Coins" % new_amount
+	coins_label.text = "$%d" % new_amount
 	_update_build_button_state()
 	strike_btn.disabled = new_amount < 15
 
@@ -420,7 +412,7 @@ func _show_floating_coins(amount: int) -> void:
 	label.add_theme_color_override("font_color", VisualThemeLib.AMBER)
 	label.add_theme_font_size_override("font_size", 16)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	# Float up from above the coin pill so it never masks the balance or merge panel.
+	# Float up from above the coin pill so it never masks the control dock.
 	label.position = coin_badge.global_position + Vector2(32.0, -22.0)
 	label.z_index = 100
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -433,7 +425,7 @@ func _show_floating_coins(amount: int) -> void:
 	tween.chain().tween_callback(label.queue_free)
 
 func _on_refresh_charges_changed(remaining: int, max_c: int) -> void:
-	refresh_label.text = "⟳ REFRESH (%d/%d)" % [remaining, max_c]
+	refresh_label.text = "REFRESH [R] (%d/%d)" % [remaining, max_c]
 	refresh_btn.disabled = remaining <= 0
 
 func _on_focus_changed(focused_tab: Node) -> void:
@@ -504,7 +496,7 @@ func _on_buy_tower_pressed() -> void:
 
 func _on_strike_pressed() -> void:
 	var bm = get_node_or_null("/root/BattleManager")
-	if bm and bm.spend_coins(15):
+	if bm and bm.spend_coins(BattleManager.PLAYER_STRIKE_COST):
 		player_strike_requested.emit()
 
 func _on_focus_pressed() -> void:
@@ -527,6 +519,32 @@ func _on_refresh_pressed() -> void:
 	if bm and bm.active_focused_tab != null and is_instance_valid(bm.active_focused_tab):
 		if bm.active_focused_tab.has_method("execute_refresh_rush"):
 			bm.active_focused_tab.execute_refresh_rush()
+
+# Dynamically populate button tooltips with active upgraded stats.
+func _setup_button_tooltips() -> void:
+	var gd = get_node_or_null("/root/GameData")
+	if gd == null:
+		return
+
+	var drag_range: int = gd.get_drag_max_range()
+	var drag_cd: float = gd.get_drag_cooldown()
+	var shield_dur: float = gd.get_shield_duration()
+	var focus_mult: float = gd.get_focus_boost_multiplier()
+	var switch_delay: float = gd.get_focus_switch_delay()
+	var refresh_charges: int = gd.get_max_refresh_charges()
+	var refresh_strikes: int = gd.get_refresh_cursor_count()
+
+	buy_tower_btn.tooltip_text = "Buy T1 turret on focused tab (%d coins) [B]" % [BattleManager.TOWER_COST]
+	strike_btn.tooltip_text = "Cursor strike on target (%d coins, %.0f dmg) [SPACE]" % [BattleManager.PLAYER_STRIKE_COST, BattleManager.PLAYER_STRIKE_DAMAGE]
+	refresh_btn.tooltip_text = "Refresh Rush [R]: %d charges, %d strikes, %.0fs cd, %.0fs shield" % [refresh_charges, refresh_strikes, 30.0, shield_dur]
+
+	_focus_btn_tooltip(drag_range, drag_cd, focus_mult, shield_dur, switch_delay)
+
+func _focus_btn_tooltip(drag_range: int, drag_cd: float, focus_mult: float, shield_dur: float, switch_delay: float) -> void:
+	var pct := int((focus_mult - 1.0) * 100)
+	focus_btn.tooltip_text = "Focus [1-4]: +%d%% fire/income, %.1fs switch | Drag: %d tiles, %.0fs cd | Shield [X]: %.0fs" % [
+		pct, switch_delay, drag_range, drag_cd, shield_dur
+	]
 
 func _on_active_tab_close_pressed() -> void:
 	var bm = get_node_or_null("/root/BattleManager")

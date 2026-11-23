@@ -5,11 +5,19 @@ extends Node2D
 
 signal open_atlas_requested()
 signal battle_restarted()
+signal settings_requested()
 
-@onready var grid_manager: GridManager = $GridManager
-@onready var triangulation_overlay: Node2D = $TriangulationOverlay
-@onready var rival_ai: Node = $RivalAI
+@onready var world_container: Node2D = $WorldContainer
+@onready var grid_manager: GridManager = $WorldContainer/GridManager
+@onready var triangulation_overlay: Node2D = $WorldContainer/TriangulationOverlay
+@onready var rival_ai: Node = $WorldContainer/RivalAI
 @onready var hud: CanvasLayer = $BattleHUD
+
+# Damped trauma shake. All gameplay visuals live under WorldContainer so the
+# HUD (a separate CanvasLayer) stays perfectly still while the board reacts.
+var shake_trauma: float = 0.0
+const SHAKE_DECAY_RATE: float = 2.2
+const SHAKE_MAX_OFFSET: float = 6.0
 
 var _player_tab_1: Node2D = null
 var _player_tab_2: Node2D = null
@@ -36,19 +44,29 @@ func _ready() -> void:
 func _setup_match() -> void:
 	BattleManager.start_match()
 
-	# Spawn Starting Player Tabs at (1,1) and (1,3)
-	_player_tab_1 = _spawn_tab(Vector2i(1, 1), TabBaseScript.Faction.PLAYER, "My Tab", true)
-	_player_tab_2 = _spawn_tab(Vector2i(1, 3), TabBaseScript.Faction.PLAYER, "Tab #2", true)
+	# Load the selected browser layout: blocked cells, faction spawns and AI tempo.
+	var stage_def: Dictionary = GameData.get_selected_stage_def()
+	grid_manager.set_blocked_tiles(stage_def.get("blocked", []))
+	rival_ai.base_strike_interval = float(stage_def.get("ai_strike_interval", 4.5))
 
-	# Spawn Starting Rival Tabs at (4,1) and (4,3)
-	_spawn_tab(Vector2i(4, 1), TabBaseScript.Faction.RIVAL, "Rival Tab 1", true)
-	_spawn_tab(Vector2i(4, 3), TabBaseScript.Faction.RIVAL, "Enemy Tab", true)
+	var player_positions: Array = stage_def.get("player", [Vector2i(1, 1), Vector2i(1, 3)])
+	var rival_positions: Array = stage_def.get("rival", [Vector2i(4, 1), Vector2i(4, 3)])
+	var neutral_positions: Array = stage_def.get("neutral", [
+		Vector2i(2, 1), Vector2i(2, 2), Vector2i(3, 2), Vector2i(3, 3)
+	])
+	var rival_titles: Array[String] = ["Rival Tab 1", "Enemy Tab"]
 
-	# Spawn Neutral Contest Tabs in the center (Blank Tab)
-	_spawn_tab(Vector2i(2, 2), TabBaseScript.Faction.NEUTRAL, "Blank Tab", false)
-	_spawn_tab(Vector2i(3, 2), TabBaseScript.Faction.NEUTRAL, "Blank Tab", false)
-	_spawn_tab(Vector2i(2, 1), TabBaseScript.Faction.NEUTRAL, "Blank Tab", false)
-	_spawn_tab(Vector2i(3, 3), TabBaseScript.Faction.NEUTRAL, "Blank Tab", false)
+	if player_positions.size() > 0:
+		_player_tab_1 = _spawn_tab(player_positions[0], TabBaseScript.Faction.PLAYER, "My Tab", true)
+	if player_positions.size() > 1:
+		_player_tab_2 = _spawn_tab(player_positions[1], TabBaseScript.Faction.PLAYER, "Tab #2", true)
+
+	for i in range(rival_positions.size()):
+		var title: String = rival_titles[i] if i < rival_titles.size() else "Rival Tab %d" % (i + 1)
+		_spawn_tab(rival_positions[i], TabBaseScript.Faction.RIVAL, title, true)
+
+	for pos in neutral_positions:
+		_spawn_tab(pos, TabBaseScript.Faction.NEUTRAL, "Blank Tab", false)
 
 	var gd = get_node_or_null("/root/GameData")
 	var is_tutorial: bool = gd != null and not gd.tutorial_done
@@ -68,7 +86,7 @@ func _spawn_tab(pos: Vector2i, faction_id: int, title: String, with_tower: bool)
 	tab.tab_title = title
 	tab.grid_manager = grid_manager
 	tab.position = grid_manager.grid_to_world_center(pos)
-	add_child(tab)
+	world_container.add_child(tab)
 	grid_manager.register_tab(tab, pos)
 	
 	if with_tower and tab.has_method("add_tower"):
@@ -76,7 +94,8 @@ func _spawn_tab(pos: Vector2i, faction_id: int, title: String, with_tower: bool)
 	
 	return tab
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_process_shake(delta)
 	if _tutorial_step == 0:
 		return
 	_update_tutorial_highlight()
@@ -116,8 +135,89 @@ func _on_player_strike_requested() -> void:
 
 func _spawn_player_strike(target: Node) -> void:
 	var strike: CursorStrike = CursorStrikeScene.instantiate()
-	strike.init_strike(target, 25.0, "player", false)
-	add_child(strike)
+	strike.init_strike(target, BattleManager.PLAYER_STRIKE_DAMAGE, "player", false)
+	world_container.add_child(strike)
+
+# --- Damped screen shake -----------------------------------------------------
+
+func add_shake_trauma(amount: float) -> void:
+	shake_trauma = clampf(shake_trauma + maxf(0.0, amount), 0.0, 1.0)
+
+func _process_shake(delta: float) -> void:
+	var gd = get_node_or_null("/root/GameData")
+	var enabled: bool = bool(gd.settings.get("screen_shake", true)) if gd else true
+	if shake_trauma <= 0.0:
+		if world_container != null and world_container.position != Vector2.ZERO:
+			world_container.position = Vector2.ZERO
+		return
+
+	shake_trauma = maxf(0.0, shake_trauma - SHAKE_DECAY_RATE * delta)
+	if not enabled or shake_trauma <= 0.0 or world_container == null:
+		if world_container != null:
+			world_container.position = Vector2.ZERO
+		return
+
+	var magnitude: float = shake_trauma * shake_trauma * SHAKE_MAX_OFFSET
+	world_container.position = Vector2(
+		randf_range(-1.0, 1.0),
+		randf_range(-1.0, 1.0)
+	) * magnitude
+
+# --- Keyboard shortcuts ------------------------------------------------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not BattleManager.is_match_active or get_tree().paused:
+		return
+	if not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+
+	var key_event := event as InputEventKey
+	match key_event.keycode:
+		KEY_1, KEY_2, KEY_3, KEY_4:
+			_focus_player_tab_by_index(key_event.keycode - KEY_1)
+			_play_shortcut_click()
+		KEY_B:
+			if hud and is_instance_valid(hud):
+				hud._on_buy_tower_pressed()
+		KEY_SPACE:
+			if hud and is_instance_valid(hud):
+				hud._on_strike_pressed()
+		KEY_R:
+			if hud and is_instance_valid(hud):
+				hud._on_refresh_pressed()
+		KEY_X:
+			_sacrifice_focused_tab()
+			_play_shortcut_click()
+		KEY_ESCAPE:
+			_play_shortcut_click()
+			settings_requested.emit()
+		_:
+			return
+	get_viewport().set_input_as_handled()
+
+func _play_shortcut_click() -> void:
+	var synth = get_node_or_null("/root/AudioSynth")
+	if synth and synth.has_method("play_click"):
+		synth.play_click()
+
+func _focus_player_tab_by_index(index: int) -> void:
+	var player_tabs: Array = get_tree().get_nodes_in_group("tabs").filter(
+		func(t): return is_instance_valid(t) and t.has_method("is_player") and t.is_player() and t.has_method("is_alive") and t.is_alive()
+	)
+	player_tabs.sort_custom(func(a, b):
+		var pa: Vector2i = grid_manager.get_tab_grid_pos(a) if grid_manager else Vector2i(-1, -1)
+		var pb: Vector2i = grid_manager.get_tab_grid_pos(b) if grid_manager else Vector2i(-1, -1)
+		if pa.x != pb.x:
+			return pa.x < pb.x
+		return pa.y < pb.y
+	)
+	if index >= 0 and index < player_tabs.size():
+		BattleManager.request_tab_focus(player_tabs[index])
+
+func _sacrifice_focused_tab() -> void:
+	var tab = BattleManager.active_focused_tab
+	if tab != null and is_instance_valid(tab) and tab.has_method("_on_close_sacrifice_clicked"):
+		tab._on_close_sacrifice_clicked()
 
 func _start_tutorial() -> void:
 	_tutorial_step = 1

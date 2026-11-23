@@ -19,12 +19,14 @@ offset_bottom = 720.0
 mouse_filter = 2
 script = ExtResource("1_bg")
 
-[node name="GridManager" type="Node2D" parent="."]
+[node name="WorldContainer" type="Node2D" parent="."]
+
+[node name="GridManager" type="Node2D" parent="WorldContainer"]
 script = ExtResource("2_grid")
 
-[node name="TriangulationOverlay" parent="." instance=ExtResource("3_tri")]
+[node name="TriangulationOverlay" parent="WorldContainer" instance=ExtResource("3_tri")]
 
-[node name="RivalAI" type="Node" parent="."]
+[node name="RivalAI" type="Node" parent="WorldContainer"]
 script = ExtResource("4_ai")
 
 [node name="BattleHUD" parent="." instance=ExtResource("5_hud")]

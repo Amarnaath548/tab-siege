@@ -1,0 +1,121 @@
+[gd_scene load_steps=2 format=3 uid="uid://cs3tt1ngsm0dal"]
+
+[ext_resource type="Script" path="res://scripts/settings_modal.gd" id="1_settings"]
+
+[node name="SettingsModal" type="CanvasLayer" process_mode=3]
+layer = 20
+script = ExtResource("1_settings")
+
+[node name="Dim" type="ColorRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.02, 0.03, 0.06, 0.78)
+
+[node name="Panel" type="PanelContainer" parent="."]
+custom_minimum_size = Vector2(480, 460)
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -240.0
+offset_top = -230.0
+offset_right = 240.0
+offset_bottom = 230.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="Panel"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="Panel/VBox"]
+layout_mode = 2
+text = "SETTINGS // PAUSE"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="Panel/VBox"]
+layout_mode = 2
+text = "Audio, display and accessibility preferences are saved automatically"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="MasterRow" type="HBoxContainer" parent="Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="MasterLabel" type="Label" parent="Panel/VBox/MasterRow"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+text = "Master Volume"
+
+[node name="MasterSlider" type="HSlider" parent="Panel/VBox/MasterRow"]
+custom_minimum_size = Vector2(220, 18)
+layout_mode = 2
+size_flags_horizontal = 3
+value = 100.0
+
+[node name="MasterValue" type="Label" parent="Panel/VBox/MasterRow"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+text = "100%"
+horizontal_alignment = 2
+
+[node name="SfxRow" type="HBoxContainer" parent="Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="SfxLabel" type="Label" parent="Panel/VBox/SfxRow"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+text = "SFX Volume"
+
+[node name="SfxSlider" type="HSlider" parent="Panel/VBox/SfxRow"]
+custom_minimum_size = Vector2(220, 18)
+layout_mode = 2
+size_flags_horizontal = 3
+value = 100.0
+
+[node name="SfxValue" type="Label" parent="Panel/VBox/SfxRow"]
+custom_minimum_size = Vector2(48, 0)
+layout_mode = 2
+text = "100%"
+horizontal_alignment = 2
+
+[node name="ShakeCheck" type="CheckButton" parent="Panel/VBox"]
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+text = "Screen Shake"
+button_pressed = true
+
+[node name="FullscreenCheck" type="CheckButton" parent="Panel/VBox"]
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+text = "Fullscreen"
+
+[node name="ColorblindCheck" type="CheckButton" parent="Panel/VBox"]
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+text = "Colorblind Shape Badges"
+
+[node name="Spacer" type="Control" parent="Panel/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="BtnHBox" type="HBoxContainer" parent="Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="ResumeBtn" type="Button" parent="Panel/VBox/BtnHBox"]
+custom_minimum_size = Vector2(150, 42)
+layout_mode = 2
+text = "RESUME"
+
+[node name="QuitBtn" type="Button" parent="Panel/VBox/BtnHBox"]
+custom_minimum_size = Vector2(210, 42)
+layout_mode = 2
+text = "QUIT TO BOOKMARK ATLAS"

@@ -6,8 +6,11 @@ extends Control
 # ENTER BATTLE launch button.
 
 signal start_battle_requested()
+signal settings_requested()
 
 @onready var pins_label: Label = $VBox/TopBar/PinsLabel
+@onready var settings_btn: Button = $VBox/TopBar/SettingsBtn
+@onready var stages_container: HBoxContainer = $VBox/StageSelector
 @onready var cards_container: HBoxContainer = $VBox/CardsContainer
 @onready var launch_btn: Button = $VBox/BottomBar/LaunchBtn
 @onready var stats_label: Label = $VBox/BottomBar/StatsLabel
@@ -17,6 +20,9 @@ var card_ui_map: Dictionary = {}
 func _ready() -> void:
 	_apply_scene_theme()
 	launch_btn.pressed.connect(func(): start_battle_requested.emit())
+	settings_btn.pressed.connect(func(): settings_requested.emit())
+	settings_btn.tooltip_text = "Audio, display and accessibility settings [ESC in battle]"
+	_style_upgrade_button(settings_btn, true, VisualThemeLib.BLUE)
 	_render_atlas()
 
 func _apply_scene_theme() -> void:
@@ -78,6 +84,7 @@ func _tween_launch_hover(hovering: bool) -> void:
 func _render_atlas() -> void:
 	pins_label.text = "PINS: %d" % GameData.pins
 	stats_label.text = "Battles Won: %d / %d" % [GameData.battles_won, GameData.battles_played]
+	_render_stage_selector()
 
 	for child in cards_container.get_children():
 		child.queue_free()
@@ -160,6 +167,39 @@ func _render_atlas() -> void:
 			btn.pressed.connect(_on_upgrade_pressed.bind(up_id))
 		vbox.add_child(btn)
 
+# Four browser stages with lock badges. Only unlocked stages can be selected.
+func _render_stage_selector() -> void:
+	for child in stages_container.get_children():
+		child.queue_free()
+
+	for i in range(GameData.STAGE_DEFS.size()):
+		var def: Dictionary = GameData.STAGE_DEFS[i]
+		var locked: bool = i > GameData.unlocked_stage
+		var selected: bool = i == GameData.selected_stage
+		var badge: String = "🔒 LOCKED" if locked else ("▶ ACTIVE" if selected else "OPEN")
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(0, 46)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.text = "%s  %s" % [String(def.get("name", "Stage %d" % (i + 1))), badge]
+		btn.tooltip_text = "AI strike interval: %.1fs" % float(def.get("ai_strike_interval", 4.5))
+		btn.disabled = locked
+		var accent: Color = VisualThemeLib.TEXT_MUTED if locked else (
+			VisualThemeLib.GREEN if selected else VisualThemeLib.CYAN
+		)
+		_style_upgrade_button(btn, not locked, accent)
+		if not locked:
+			btn.pressed.connect(_on_stage_pressed.bind(i))
+		stages_container.add_child(btn)
+
+	var selected_def: Dictionary = GameData.get_selected_stage_def()
+	launch_btn.tooltip_text = "Launch: %s" % String(selected_def.get("name", "Localhost Sandbox"))
+
+func _on_stage_pressed(stage_index: int) -> void:
+	if not GameData.select_stage(stage_index):
+		return
+	AudioSynth.play_click()
+	_render_atlas()
+
 func _style_upgrade_button(btn: Button, enabled: bool, accent: Color) -> void:
 	var normal := VisualThemeLib.glass_stylebox(
 		VisualThemeLib.with_alpha(accent, 0.22 if enabled else 0.10),
@@ -185,6 +225,9 @@ func _style_upgrade_button(btn: Button, enabled: bool, accent: Color) -> void:
 	btn.add_theme_stylebox_override("normal", normal)
 	btn.add_theme_stylebox_override("hover", hover)
 	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_font_override("font", VisualThemeLib.ui_text_font())
+	btn.add_theme_color_override("font_color", VisualThemeLib.TEXT_PRIMARY)
+	btn.add_theme_color_override("font_disabled_color", VisualThemeLib.TEXT_MUTED)
 
 func _on_upgrade_pressed(upgrade_id: String) -> void:
 	if GameData.purchase_upgrade(upgrade_id):

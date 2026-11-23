@@ -16,6 +16,7 @@ enum HighlightState {
 var grid_pos: Vector2i = Vector2i.ZERO
 var highlight_state: HighlightState = HighlightState.NORMAL
 var occupant_tab: Node = null # Reference to current TabBase if occupied
+var is_blocked: bool = false # Stage-locked cell: no tabs, no drops
 
 const COLOR_NORMAL_BG: Color = Color(0.078, 0.106, 0.180, 0.78)
 const COLOR_NORMAL_BG_HI: Color = Color(0.118, 0.153, 0.243, 0.84)
@@ -33,6 +34,10 @@ const COLOR_INVALID_DROP_BG: Color = Color(0.24, 0.08, 0.13, 0.86)
 const COLOR_INVALID_DROP_BG_HI: Color = Color(0.33, 0.11, 0.18, 0.90)
 const COLOR_INVALID_DROP_BORDER: Color = Color(1.0, 0.361, 0.541, 0.85)
 
+const COLOR_BLOCKED_BG: Color = Color(0.085, 0.055, 0.085, 0.94)
+const COLOR_BLOCKED_BG_HI: Color = Color(0.16, 0.07, 0.11, 0.94)
+const COLOR_BLOCKED_BORDER: Color = Color(0.72, 0.22, 0.32, 0.78)
+
 func _ready() -> void:
 	custom_minimum_size = Vector2(104, 88)
 	mouse_filter = Control.MOUSE_FILTER_PASS
@@ -41,8 +46,23 @@ func _ready() -> void:
 
 func set_grid_pos(pos: Vector2i) -> void:
 	grid_pos = pos
-	tooltip_text = "Grid [%d, %d]" % [pos.x, pos.y]
+	_update_tooltip()
 	queue_redraw()
+
+func set_blocked(blocked: bool) -> void:
+	if is_blocked == blocked:
+		return
+	is_blocked = blocked
+	if blocked:
+		highlight_state = HighlightState.NORMAL
+	_update_tooltip()
+	queue_redraw()
+
+func _update_tooltip() -> void:
+	tooltip_text = "Grid [%d, %d] // %s" % [
+		grid_pos.x, grid_pos.y,
+		"LOCKED - unavailable in this stage" if is_blocked else "open"
+	]
 
 func set_highlight(state: HighlightState) -> void:
 	if highlight_state != state:
@@ -84,6 +104,12 @@ func _draw() -> void:
 			border_col = COLOR_INVALID_DROP_BORDER
 			border_width = 1.8
 
+	if is_blocked:
+		bg_top = COLOR_BLOCKED_BG_HI
+		bg_bottom = COLOR_BLOCKED_BG
+		border_col = COLOR_BLOCKED_BORDER
+		border_width = 1.6
+
 	VisualThemeLib.draw_round_rect_gradient(self, rect, 10.0, bg_top, bg_bottom)
 	draw_line(
 		rect.position + Vector2(8.0, 2.0),
@@ -93,6 +119,9 @@ func _draw() -> void:
 		true
 	)
 	VisualThemeLib.draw_round_rect_outline(self, rect, 10.0, border_col, border_width)
+
+	if is_blocked:
+		_draw_locked_overlay(rect)
 
 	# Subtle bracket marks and coordinate label.
 	var mark_col := VisualThemeLib.with_alpha(border_col, 0.85)
@@ -110,11 +139,37 @@ func _draw() -> void:
 		VisualThemeLib.TEXT_MUTED
 	)
 
-	if is_empty():
+	if is_empty() and not is_blocked:
 		draw_circle(rect.get_center(), 2.0, VisualThemeLib.with_alpha(border_col, 0.55))
 
+# Dark crimson/slate hatching plus a small padlock makes locked cells read as
+# unavailable without relying on color alone.
+func _draw_locked_overlay(rect: Rect2) -> void:
+	var hatch_col := VisualThemeLib.with_alpha(VisualThemeLib.PINK, 0.24)
+	var step: float = 14.0
+	var offset: float = -rect.size.y
+	while offset < rect.size.x:
+		var base_x: float = rect.position.x + offset
+		var start_x: float = clampf(base_x, rect.position.x, rect.end.x)
+		var end_x: float = clampf(base_x + rect.size.y, rect.position.x, rect.end.x)
+		if end_x > start_x:
+			var start_y: float = rect.end.y - (start_x - base_x)
+			var end_y: float = rect.end.y - (end_x - base_x)
+			draw_line(
+				Vector2(start_x, start_y), Vector2(end_x, end_y),
+				hatch_col, 1.0, true
+			)
+		offset += step
+
+	var center := rect.get_center()
+	var body := Rect2(center + Vector2(-8.0, -2.0), Vector2(16.0, 13.0))
+	VisualThemeLib.draw_round_rect(self, body, 3.0, VisualThemeLib.with_alpha(VisualThemeLib.BG_DEEP, 0.92))
+	VisualThemeLib.draw_round_rect_outline(self, body, 3.0, VisualThemeLib.with_alpha(VisualThemeLib.PINK, 0.85), 1.2)
+	draw_arc(center + Vector2(0.0, -2.0), 5.0, PI, TAU, 14, VisualThemeLib.with_alpha(VisualThemeLib.PINK, 0.85), 1.6, true)
+	draw_circle(center + Vector2(0.0, 4.0), 1.6, VisualThemeLib.with_alpha(VisualThemeLib.PINK, 0.95))
+
 func _on_mouse_entered() -> void:
-	if highlight_state == HighlightState.NORMAL:
+	if not is_blocked and highlight_state == HighlightState.NORMAL:
 		set_highlight(HighlightState.HOVER)
 	tile_hovered.emit(grid_pos, true)
 

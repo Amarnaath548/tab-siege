@@ -52,6 +52,25 @@ const TYPE_ICON_PATHS := {
 static func type_icon_path(t: TowerType) -> String:
 	return String(TYPE_ICON_PATHS.get(t, ""))
 
+func _get_world_parent() -> Node:
+	if get_tree() == null:
+		return get_parent()
+	var battle := get_tree().root.find_child("Battle", true, false)
+	if battle:
+		var world_container := battle.get_node_or_null("WorldContainer")
+		if world_container:
+			return world_container
+	if get_tree().current_scene:
+		return get_tree().current_scene
+	return get_parent()
+
+func _add_shake_trauma(amount: float) -> void:
+	if get_tree() == null:
+		return
+	var battle := get_tree().root.find_child("Battle", true, false)
+	if battle and battle.has_method("add_shake_trauma"):
+		battle.add_shake_trauma(amount)
+
 # Upright glass tier badge drawn as a child so it never rotates with the turret.
 class TierBadge extends Node2D:
 	var badge_text: String = "T1"
@@ -382,7 +401,9 @@ func _fire_projectile() -> void:
 	var spawn_pos := global_position + Vector2(cos(rotation), sin(rotation)) * 14.0
 	proj.init_projectile(spawn_pos, target_tab, base_damage, faction, _accent_color())
 
-	get_tree().current_scene.add_child(proj)
+	_get_world_parent().add_child(proj)
+	if tower_type == TowerType.CACHE_CANNON:
+		_add_shake_trauma(0.22)
 	tower_fired.emit()
 
 func _draw() -> void:
