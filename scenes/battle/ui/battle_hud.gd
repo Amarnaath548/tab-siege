@@ -28,6 +28,9 @@ var tutorial_container: PanelContainer
 @onready var hold_container: Control = $TopChrome/URLBar/CenterHBox/HoldContainer
 @onready var hold_bar: ProgressBar = $TopChrome/URLBar/CenterHBox/HoldContainer/HoldBar
 @onready var hold_label: Label = $TopChrome/URLBar/CenterHBox/HoldContainer/HoldLabel
+@onready var endless_score_label: Label = $TopChrome/URLBar/CenterHBox/EndlessScoreLabel
+@onready var endless_stats_label: Label = $EndModal/Panel/VBox/EndlessStatsLabel
+@onready var new_record_label: Label = $EndModal/Panel/VBox/NewRecordLabel
 
 # Panels
 @onready var top_chrome: Panel = $TopChrome
@@ -90,6 +93,14 @@ func _ready() -> void:
 		bm.active_tab_focus_changed.connect(_on_focus_changed)
 		bm.triangulation_hold_updated.connect(_on_triangulation_updated)
 		bm.match_ended.connect(_on_match_ended)
+		if bm.has_signal("endless_stats_updated"):
+			bm.endless_stats_updated.connect(_on_endless_stats_updated)
+		if bm.has_signal("triangulation_purge_triggered"):
+			bm.triangulation_purge_triggered.connect(_on_triangulation_purge_triggered)
+
+	var gd = get_node_or_null("/root/GameData")
+	if gd and gd.has_signal("achievement_unlocked") and not gd.achievement_unlocked.is_connected(_on_achievement_unlocked):
+		gd.achievement_unlocked.connect(_on_achievement_unlocked)
 
 	buy_tower_btn.pressed.connect(_on_buy_tower_pressed)
 	strike_btn.pressed.connect(_on_strike_pressed)
@@ -105,6 +116,19 @@ func _ready() -> void:
 	_update_build_button_state()
 	_update_tower_preview()
 	_setup_button_tooltips()
+	var _bm0 = get_node_or_null("/root/BattleManager")
+	if _bm0 == null or not _bm0.is_endless_mode:
+		if endless_score_label:
+			endless_score_label.visible = false
+		if endless_stats_label:
+			endless_stats_label.visible = false
+		if new_record_label:
+			new_record_label.visible = false
+
+func _exit_tree() -> void:
+	var gd = get_node_or_null("/root/GameData")
+	if gd and gd.has_signal("achievement_unlocked") and gd.achievement_unlocked.is_connected(_on_achievement_unlocked):
+		gd.achievement_unlocked.disconnect(_on_achievement_unlocked)
 
 func _process(delta: float) -> void:
 	_tower_preview_refresh -= delta
@@ -352,6 +376,12 @@ func _update_tower_preview() -> void:
 		rect.modulate = Color.WHITE if i == active_type else Color(0.42, 0.50, 0.62, 0.55)
 
 func _refresh_timer_text() -> void:
+	var bm = get_node_or_null("/root/BattleManager")
+	if bm != null and bm.is_endless_mode:
+		var mins := int(_timer_seconds / 60.0)
+		var secs := int(_timer_seconds) % 60
+		timer_label.text = "SURVIVED %02d:%02d · WAVE %d" % [mins, secs, bm.endless_wave]
+		return
 	var mins := int(_timer_seconds / 60.0)
 	var secs := int(_timer_seconds) % 60
 	var separator := ":" if _timer_colon_visible else "·"
@@ -374,6 +404,10 @@ func _update_pips() -> void:
 				pip.add_theme_color_override("font_color", VisualThemeLib.TEXT_MUTED)
 
 func _on_time_updated(seconds_left: float) -> void:
+	var bm = get_node_or_null("/root/BattleManager")
+	if bm != null and bm.is_endless_mode:
+		_update_tug_of_war()
+		return
 	_timer_seconds = seconds_left
 	if seconds_left < 30.0:
 		timer_label.add_theme_color_override("font_color", VisualThemeLib.PINK)
@@ -433,7 +467,12 @@ func _on_focus_changed(focused_tab: Node) -> void:
 	_update_tower_preview()
 	if focused_tab != null and is_instance_valid(focused_tab):
 		var title: String = focused_tab.tab_title if "tab_title" in focused_tab else "My Tab"
-		focus_label.text = title
+		var aid: String = String(focused_tab.get("archetype_id")) if focused_tab.get("archetype_id") != null else "standard"
+		var gd = get_node_or_null("/root/GameData")
+		var aname: String = aid
+		if gd and gd.has_method("get_archetype_def"):
+			aname = String(gd.get_archetype_def(aid).get("name", aid))
+		focus_label.text = "%s (%s)" % [title, aname] if aid != "standard" else title
 		var hp_pct: float = focused_tab.current_hp / focused_tab.max_hp if "current_hp" in focused_tab else 1.0
 		active_tab_hp_bar.value = hp_pct * 100.0
 	else:
@@ -445,9 +484,58 @@ func _on_triangulation_updated(current: float, target: float) -> void:
 		hold_container.visible = true
 		hold_bar.max_value = target
 		hold_bar.value = current
-		hold_label.text = "L-HOLD: %.1fs / %.1fs" % [current, target]
+		var bm = get_node_or_null("/root/BattleManager")
+		if bm and bm.is_endless_mode:
+			hold_label.text = "DEFRAG PURGE"
+		else:
+			hold_label.text = "L-HOLD: %.1fs / %.1fs" % [current, target]
 	else:
 		hold_container.visible = false
+
+func _on_endless_stats_updated(survival_time: float, wave: int, score: int) -> void:
+	var bm = get_node_or_null("/root/BattleManager")
+	if bm == null or not bm.is_endless_mode:
+		return
+	_timer_seconds = survival_time
+	_refresh_timer_text()
+	if endless_score_label:
+		endless_score_label.visible = true
+		endless_score_label.text = "SCORE: %d" % score
+
+func _on_triangulation_purge_triggered(_purge_count: int) -> void:
+	pass
+
+func _on_achievement_unlocked(_id: String, title: String, pin_reward: int) -> void:
+	var toast := PanelContainer.new()
+	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := VisualThemeLib.glass_stylebox(
+		VisualThemeLib.with_alpha(VisualThemeLib.GLASS_FILL_HI, 0.96),
+		VisualThemeLib.GOLD, 12, 2
+	)
+	sb.content_margin_left = 14.0
+	sb.content_margin_top = 8.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_bottom = 8.0
+	sb.shadow_color = VisualThemeLib.with_alpha(VisualThemeLib.GOLD, 0.30)
+	sb.shadow_size = 16
+	toast.add_theme_stylebox_override("panel", sb)
+	var lbl := Label.new()
+	lbl.text = "TROPHY UNLOCKED: %s (+%d PIN)" % [title, pin_reward]
+	lbl.add_theme_font_override("font", VisualThemeLib.mono_text_font())
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", VisualThemeLib.GOLD)
+	toast.add_child(lbl)
+	add_child(toast)
+	toast.reset_size()
+	var vp := get_viewport().get_visible_rect().size
+	toast.position = Vector2(vp.x - toast.size.x - 20.0, 20.0)
+	toast.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(toast, "modulate:a", 1.0, 0.25)
+	tw.tween_interval(3.0)
+	tw.tween_property(toast, "position:x", vp.x + 20.0, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(toast, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(toast.queue_free)
 
 func _on_match_ended(victory: bool, reason: String) -> void:
 	hide_tutorial()
@@ -456,6 +544,28 @@ func _on_match_ended(victory: bool, reason: String) -> void:
 	var synth = get_node_or_null("/root/AudioSynth")
 	var bm = get_node_or_null("/root/BattleManager")
 	var pins_earned := 1
+	var is_endless: bool = bm != null and bm.is_endless_mode
+	if endless_stats_label:
+		endless_stats_label.visible = is_endless
+	if new_record_label:
+		new_record_label.visible = is_endless and (bm != null and bm.endless_new_record)
+
+	if is_endless:
+		if synth and synth.has_method("play_defeat"):
+			synth.play_defeat()
+		result_title.text = "STRESS-TEST OVER"
+		result_title.add_theme_color_override("font_color", VisualThemeLib.PINK)
+		result_desc.text = reason
+		pins_earned_label.text = "0 PINS EARNED" if (bm and bm.survival_time < 60.0) else "+%d PINS EARNED!" % clampi(int(bm.survival_time / 60.0), 1, 5)
+		if endless_stats_label and bm:
+			var gd = get_node_or_null("/root/GameData")
+			var time_str: String = gd.format_survival_time(bm.survival_time) if gd and gd.has_method("format_survival_time") else "%02d:%02d" % [int(bm.survival_time)/60, int(bm.survival_time)%60]
+			endless_stats_label.text = "SCORE: %d\nTIME SURVIVED: %s\nWAVE REACHED: %d\nDEFRAG PURGES: %d" % [bm.endless_score, time_str, bm.endless_wave, bm.triangulation_purges]
+		if new_record_label and bm and bm.endless_new_record:
+			new_record_label.add_theme_color_override("font_color", VisualThemeLib.GOLD)
+		_update_pips()
+		return
+
 	if victory:
 		if synth and synth.has_method("play_victory"):
 			synth.play_victory()

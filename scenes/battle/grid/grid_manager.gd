@@ -142,6 +142,17 @@ func set_blocked_tiles(positions: Array) -> void:
 func is_blocked(pos: Vector2i) -> bool:
 	return blocked_tiles.has(pos)
 
+# Clears occupancy without freeing nodes; used when an attract-mode skirmish
+# loops and the same board is repopulated.
+func clear_tabs() -> void:
+	for pos in tiles.keys():
+		var tile: GridTile = tiles[pos]
+		if tile:
+			tile.occupant_tab = null
+	tab_positions.clear()
+	grid_occupants.clear()
+	check_triangulation()
+
 func can_place_tab_at(pos: Vector2i) -> bool:
 	return is_valid_cell(pos) and not is_blocked(pos)
 

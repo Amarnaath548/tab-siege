@@ -1,4 +1,4 @@
-class_name BattleManagerSingleton
+﻿class_name BattleManagerSingleton
 extends Node
 
 # BattleManager - Match-only state Autoload singleton
@@ -12,6 +12,8 @@ signal focus_transition_started(target_tab: Node, duration: float)
 signal triangulation_hold_updated(current_hold: float, target_hold: float)
 signal triangulation_completed()
 signal match_ended(victory: bool, reason: String)
+signal endless_stats_updated(survival_time: float, wave: int, score: int)
+signal triangulation_purge_triggered(purge_count: int)
 
 const BASE_MATCH_DURATION: float = 180.0 # 3 minutes
 const TRIANGULATION_TARGET_TIME: float = 30.0 # 30 seconds hold
@@ -26,6 +28,9 @@ const ENEMY_KILL_BOUNTY: int = 8
 const NEUTRAL_CAPTURE_BONUS: int = 10
 
 var is_match_active: bool = false
+# Attract-mode skirmishes drive the same combat systems but never touch
+# persisted progression or award pins.
+var is_attract_mode: bool = false
 var match_time_remaining: float = BASE_MATCH_DURATION
 var coins: int = 60
 var refresh_rush_charges: int = 2
@@ -47,6 +52,21 @@ var triangulation_nodes: Array = [] # [Node, Node, Node] forming the L-shape
 var coin_tick_accumulator: float = 0.0
 const COIN_TICK_INTERVAL: float = 1.0
 
+# --- Endless Stress-Test survival mode ---------------------------------------
+var is_endless_mode: bool = false
+var survival_time: float = 0.0
+var endless_wave: int = 1
+var endless_score: int = 0
+var triangulation_purges: int = 0
+# Set by end_match() so the HUD can highlight a new personal best.
+var endless_new_record: bool = false
+var _endless_score_accumulator: float = 0.0
+
+const ENDLESS_WAVE_INTERVAL: float = 30.0
+const ENDLESS_PURGE_SCORE: int = 500
+const ENDLESS_PURGE_COINS: int = 25
+const ENDLESS_KILL_SCORE_PER_WAVE: int = 50
+
 func _process(delta: float) -> void:
 	if not is_match_active:
 		return
@@ -61,12 +81,17 @@ func _process(delta: float) -> void:
 	# Reward a maintained L-shape formation with slow allied regeneration.
 	_update_l_shape_regeneration(delta)
 
-	# Tick match countdown timer (3 minutes)
-	match_time_remaining = maxf(0.0, match_time_remaining - delta)
-	match_time_updated.emit(match_time_remaining)
-	if match_time_remaining <= 0.0:
-		end_match(false, "Time expired! The 3-minute battle ended.")
-		return
+	if is_endless_mode:
+		_process_endless(delta)
+		if not is_match_active:
+			return
+	else:
+		# Tick match countdown timer (3 minutes)
+		match_time_remaining = maxf(0.0, match_time_remaining - delta)
+		match_time_updated.emit(match_time_remaining)
+		if match_time_remaining <= 0.0:
+			end_match(false, "Time expired! The 3-minute battle ended.")
+			return
 
 	# Tick 1-second Focus switch transition
 	if pending_focus_tab != null:
@@ -86,7 +111,10 @@ func _process(delta: float) -> void:
 				boost_mult = gd.get_focus_boost_multiplier()
 			# If the tab is currently inert from relocation or penalised by refresh, no coins
 			if active_focused_tab.has_method("can_generate_coins") and active_focused_tab.can_generate_coins():
-				var income: int = int(round(4.0 * boost_mult))
+				var income_mult: float = 1.0
+				if "income_multiplier" in active_focused_tab:
+					income_mult = float(active_focused_tab.income_multiplier)
+				var income: int = int(round(4.0 * boost_mult * income_mult))
 				add_coins(income)
 
 	# Triangulation Hold Tick
@@ -94,9 +122,22 @@ func _process(delta: float) -> void:
 		triangulation_hold_time += delta
 		triangulation_hold_updated.emit(triangulation_hold_time, TRIANGULATION_TARGET_TIME)
 		if triangulation_hold_time >= TRIANGULATION_TARGET_TIME:
-			is_triangulation_holding = false
-			triangulation_completed.emit()
-			end_match(true, "Tab Bar Triangulation Victory! Held L-formation for 30s.")
+			if is_endless_mode:
+				# Defrag purge: reward the hold, keep the L-shape alive.
+				triangulation_purges += 1
+				triangulation_hold_time = 0.0
+				endless_score += ENDLESS_PURGE_SCORE * triangulation_purges
+				add_coins(ENDLESS_PURGE_COINS)
+				triangulation_hold_updated.emit(triangulation_hold_time, TRIANGULATION_TARGET_TIME)
+				triangulation_purge_triggered.emit(triangulation_purges)
+				var synth = _get_audio_synth()
+				if synth and synth.has_method("play_triangulation_start"):
+					synth.play_triangulation_start()
+				endless_stats_updated.emit(survival_time, endless_wave, endless_score)
+			else:
+				is_triangulation_holding = false
+				triangulation_completed.emit()
+				end_match(true, "Tab Bar Triangulation Victory! Held L-formation for 30s.")
 
 func _get_game_data() -> Node:
 	if is_inside_tree():
@@ -108,11 +149,18 @@ func _get_audio_synth() -> Node:
 		return get_node_or_null("/root/AudioSynth")
 	return null
 
-func start_match() -> void:
+func start_match(endless: bool = false) -> void:
 	is_match_active = true
+	is_endless_mode = endless
 	match_time_remaining = BASE_MATCH_DURATION
 	coins = 60
 	tabs_lost_this_match = 0
+	survival_time = 0.0
+	endless_wave = 1
+	endless_score = 0
+	triangulation_purges = 0
+	endless_new_record = false
+	_endless_score_accumulator = 0.0
 	var gd = _get_game_data()
 	max_refresh_rush_charges = gd.get_max_refresh_charges() if gd else 2
 	refresh_rush_charges = max_refresh_rush_charges
@@ -126,6 +174,68 @@ func start_match() -> void:
 	coin_tick_accumulator = 0.0
 
 	coins_changed.emit(coins)
+	match_time_updated.emit(match_time_remaining)
+	refresh_charges_changed.emit(refresh_rush_charges, max_refresh_rush_charges)
+	active_tab_focus_changed.emit(null)
+	triangulation_hold_updated.emit(0.0, TRIANGULATION_TARGET_TIME)
+	endless_stats_updated.emit(survival_time, endless_wave, endless_score)
+
+func set_attract_mode(enabled: bool) -> void:
+	is_attract_mode = enabled
+
+# Endless survival timer, wave escalation and passive score. Called each frame
+# while a stress-test match is running.
+func _process_endless(delta: float) -> void:
+	survival_time += delta
+	# Passive survival score via float accumulator (10 pts/sec).
+	_endless_score_accumulator += delta * 10.0
+	while _endless_score_accumulator >= 1.0:
+		_endless_score_accumulator -= 1.0
+		endless_score += 1
+
+	# Wave escalation every 30s.
+	var new_wave := 1 + int(survival_time / ENDLESS_WAVE_INTERVAL)
+	if new_wave > endless_wave:
+		endless_wave = new_wave
+		endless_score += endless_wave * 100
+
+	# Endless defeat: only when the player has no living player-owned tabs.
+	var player_alive := 0
+	if is_inside_tree() and get_tree() != null:
+		for tab in get_tree().get_nodes_in_group("tabs"):
+			if is_instance_valid(tab) and not tab.is_queued_for_deletion() and tab.has_method("is_player") and tab.is_player() and tab.has_method("is_alive") and tab.is_alive():
+				player_alive += 1
+	if player_alive == 0:
+		end_match(false, "All player tabs overwhelmed in Endless Stress-Test!")
+		return
+
+	endless_stats_updated.emit(survival_time, endless_wave, endless_score)
+
+# Tears down match state without awarding rewards or emitting match_ended.
+# Used when leaving the attract-mode title screen or switching views.
+func reset_match() -> void:
+	is_match_active = false
+	is_attract_mode = false
+	is_endless_mode = false
+	match_time_remaining = BASE_MATCH_DURATION
+	coins = 60
+	refresh_rush_charges = 2
+	max_refresh_rush_charges = 2
+	tabs_lost_this_match = 0
+	active_focused_tab = null
+	pending_focus_tab = null
+	focus_transition_timer = 0.0
+	is_triangulation_holding = false
+	triangulation_hold_time = 0.0
+	survival_time = 0.0
+	endless_wave = 1
+	endless_score = 0
+	triangulation_purges = 0
+	endless_new_record = false
+	_endless_score_accumulator = 0.0
+	_clear_l_shape_links()
+	triangulation_nodes.clear()
+	coin_tick_accumulator = 0.0
 	match_time_updated.emit(match_time_remaining)
 	refresh_charges_changed.emit(refresh_rush_charges, max_refresh_rush_charges)
 	active_tab_focus_changed.emit(null)
@@ -151,7 +261,7 @@ func can_sacrifice_tab(tab: Variant, grid: Node = null) -> bool:
 		player_tabs = [tab]
 	if player_tabs.size() <= 1:
 		return false
-	
+
 	# Disabled if < 3 viable grid tiles remain
 	var gm = grid if grid != null else (tab.grid_manager if "grid_manager" in tab else null)
 	if gm != null and "tiles" in gm:
@@ -182,6 +292,12 @@ func add_coins(amount: int) -> void:
 		return
 	coins += amount
 	coins_changed.emit(coins)
+
+func add_endless_score(amount: int) -> void:
+	if amount <= 0:
+		return
+	endless_score += amount
+	endless_stats_updated.emit(survival_time, endless_wave, endless_score)
 
 func spend_coins(amount: int) -> bool:
 	if coins >= amount:
@@ -226,7 +342,7 @@ func request_tab_focus(tab: Variant) -> void:
 		return
 	if tab == active_focused_tab:
 		return
-	
+
 	var gd = _get_game_data()
 	focus_transition_duration = gd.get_focus_switch_delay() if gd else 1.0
 	pending_focus_tab = tab
@@ -246,12 +362,12 @@ func _apply_focused_tab(tab: Variant) -> void:
 	if active_focused_tab != null and is_instance_valid(active_focused_tab):
 		if active_focused_tab.has_method("set_focused"):
 			active_focused_tab.set_focused(false)
-	
+
 	active_focused_tab = tab
 	if active_focused_tab != null and is_instance_valid(active_focused_tab):
 		if active_focused_tab.has_method("set_focused"):
 			active_focused_tab.set_focused(true)
-	
+
 	active_tab_focus_changed.emit(active_focused_tab)
 	var synth = _get_audio_synth()
 	if synth:
@@ -298,7 +414,7 @@ func _clear_l_shape_links() -> void:
 func update_triangulation_status(is_l_formed: bool, l_tabs: Array) -> void:
 	if not is_match_active:
 		return
-	
+
 	var synth = _get_audio_synth()
 	if is_l_formed:
 		_clear_l_shape_links()
@@ -328,25 +444,47 @@ func end_match(victory: bool, reason: String) -> void:
 	is_triangulation_holding = false
 	_clear_l_shape_links()
 	triangulation_nodes.clear()
-	
+
 	var synth = _get_audio_synth()
 	var gd = _get_game_data()
 	var pins_earned: int = 0
-	if victory:
+	if is_endless_mode:
+		# Endless runs always end in defeat (overwhelmed).
+		victory = false
+		if survival_time >= 60.0:
+			pins_earned = clampi(int(survival_time / 60.0), 1, 5)
+		else:
+			pins_earned = 0
+		if gd and not is_attract_mode:
+			if pins_earned > 0:
+				gd.add_pins(pins_earned)
+			endless_new_record = gd.record_endless_run(endless_score, survival_time, endless_wave, triangulation_purges)
+			if endless_wave >= 5:
+				gd.unlock_achievement("endless_survivor")
+			if triangulation_purges >= 3:
+				gd.unlock_achievement("defrag_master")
+		if synth:
+			synth.play_defeat()
+	elif victory:
 		pins_earned = 1 # 1 base
 		if tabs_lost_this_match == 0:
 			pins_earned += 1 # +1 for zero tabs lost
 		if match_time_remaining >= 60.0: # +1 for winning under 2:00
 			pins_earned += 1
 		pins_earned = clampi(pins_earned, 1, 3)
-		if gd:
+		if gd and not is_attract_mode:
 			gd.record_battle_result(true, pins_earned)
 			gd.unlock_next_stage()
+			gd.unlock_achievement("first_triangulation")
+			if tabs_lost_this_match == 0:
+				gd.unlock_achievement("flawless_session")
+			if match_time_remaining >= 60.0:
+				gd.unlock_achievement("speed_runner")
 		if synth:
 			synth.play_victory()
 	else:
 		pins_earned = 0
-		if gd:
+		if gd and not is_attract_mode:
 			gd.record_battle_result(false, 0)
 		if synth:
 			synth.play_defeat()

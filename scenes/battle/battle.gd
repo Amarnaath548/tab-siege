@@ -1,4 +1,4 @@
-class_name Battle
+﻿class_name Battle
 extends Node2D
 
 # Battle: Main combat arena orchestrating grid, tab bases, AI, triangulation, and HUD.
@@ -18,6 +18,14 @@ signal settings_requested()
 var shake_trauma: float = 0.0
 const SHAKE_DECAY_RATE: float = 2.2
 const SHAKE_MAX_OFFSET: float = 6.0
+
+# Set before adding the scene to the tree so _ready() boots straight into the
+# attract skirmish instead of a normal player match.
+@export var start_in_attract_mode: bool = false
+@export var start_in_endless_mode: bool = false
+var is_attract_mode: bool = false
+var player_ai: Node = null
+var _attract_restart_timer: float = -1.0
 
 var _player_tab_1: Node2D = null
 var _player_tab_2: Node2D = null
@@ -39,10 +47,16 @@ func _ready() -> void:
 	hud.atlas_menu_requested.connect(func(): open_atlas_requested.emit())
 	hud.restart_requested.connect(func(): battle_restarted.emit())
 
-	_setup_match()
+	if not BattleManager.triangulation_purge_triggered.is_connected(_on_triangulation_purge):
+		BattleManager.triangulation_purge_triggered.connect(_on_triangulation_purge)
+
+	if start_in_attract_mode:
+		start_attract_mode()
+	else:
+		_setup_match()
 
 func _setup_match() -> void:
-	BattleManager.start_match()
+	BattleManager.start_match(start_in_endless_mode)
 
 	# Load the selected browser layout: blocked cells, faction spawns and AI tempo.
 	var stage_def: Dictionary = GameData.get_selected_stage_def()
@@ -58,8 +72,10 @@ func _setup_match() -> void:
 
 	if player_positions.size() > 0:
 		_player_tab_1 = _spawn_tab(player_positions[0], TabBaseScript.Faction.PLAYER, "My Tab", true)
+		_apply_archetype_to_tab(_player_tab_1, 0)
 	if player_positions.size() > 1:
 		_player_tab_2 = _spawn_tab(player_positions[1], TabBaseScript.Faction.PLAYER, "Tab #2", true)
+		_apply_archetype_to_tab(_player_tab_2, 1)
 
 	for i in range(rival_positions.size()):
 		var title: String = rival_titles[i] if i < rival_titles.size() else "Rival Tab %d" % (i + 1)
@@ -69,7 +85,7 @@ func _setup_match() -> void:
 		_spawn_tab(pos, TabBaseScript.Faction.NEUTRAL, "Blank Tab", false)
 
 	var gd = get_node_or_null("/root/GameData")
-	var is_tutorial: bool = gd != null and not gd.tutorial_done
+	var is_tutorial: bool = (not start_in_endless_mode) and gd != null and not gd.tutorial_done
 	if is_tutorial:
 		BattleManager.request_tab_focus(null)
 		_start_tutorial()
@@ -78,6 +94,18 @@ func _setup_match() -> void:
 		var player_tabs := get_tree().get_nodes_in_group("tabs").filter(func(t): return is_instance_valid(t) and t.has_method("is_player") and t.is_player())
 		if not player_tabs.is_empty():
 			BattleManager.request_tab_focus(player_tabs[0])
+
+func _apply_archetype_to_tab(tab: Node, slot_idx: int) -> void:
+	if tab == null or not is_instance_valid(tab):
+		return
+	var gd = get_node_or_null("/root/GameData")
+	var aid: String = "standard"
+	if (not start_in_attract_mode) and gd and gd.has_method("get") :
+		var loadout = gd.get("equipped_loadout")
+		if loadout is Array and slot_idx >= 0 and slot_idx < loadout.size():
+			aid = String(loadout[slot_idx])
+	if tab.has_method("apply_archetype"):
+		tab.apply_archetype(aid)
 
 func _spawn_tab(pos: Vector2i, faction_id: int, title: String, with_tower: bool) -> Node:
 	var tab: Node = TabBaseScene.instantiate()
@@ -88,14 +116,122 @@ func _spawn_tab(pos: Vector2i, faction_id: int, title: String, with_tower: bool)
 	tab.position = grid_manager.grid_to_world_center(pos)
 	world_container.add_child(tab)
 	grid_manager.register_tab(tab, pos)
-	
+
 	if with_tower and tab.has_method("add_tower"):
 		tab.add_tower(TabTower.Tier.TIER_1)
-	
+
 	return tab
+
+# --- Attract mode ------------------------------------------------------------
+
+# Boots a live, self-contained 6x5 skirmish for the title screen. No pins,
+# battle stats, unlocks, tutorial flags or save data are touched.
+func start_attract_mode() -> void:
+	is_attract_mode = true
+	start_in_attract_mode = true
+	_attract_restart_timer = -1.0
+	_tutorial_step = 0
+
+	if hud and is_instance_valid(hud):
+		hud.visible = false
+
+	BattleManager.set_attract_mode(true)
+	AudioSynth.set_attract_mode(true)
+	_clear_attract_board()
+	BattleManager.start_match()
+	grid_manager.set_blocked_tiles([])
+
+	# The original RivalAI node keeps its public name and becomes the rival
+	# controller. A second instance drives the player faction.
+	rival_ai.set_faction("rival")
+	rival_ai.is_attract_ai = true
+	rival_ai.grid_manager = grid_manager
+	rival_ai.base_strike_interval = 3.4
+	rival_ai.tower_build_interval = 3.4
+	rival_ai.enemy_spawn_interval = 5.0
+
+	if player_ai == null or not is_instance_valid(player_ai):
+		player_ai = RivalAI.new()
+		player_ai.name = "PlayerAI"
+		world_container.add_child(player_ai)
+	player_ai.set_faction("player")
+	player_ai.is_attract_ai = true
+	player_ai.grid_manager = grid_manager
+	player_ai.base_strike_interval = 3.1
+	player_ai.tower_build_interval = 3.1
+	player_ai.enemy_spawn_interval = 4.6
+
+	# Symmetric sandbox layout keeps the skirmish readable behind the overlay.
+	_player_tab_1 = _spawn_tab(Vector2i(1, 1), TabBaseScript.Faction.PLAYER, "AI Player 1", true)
+	_player_tab_2 = _spawn_tab(Vector2i(1, 3), TabBaseScript.Faction.PLAYER, "AI Player 2", true)
+	_spawn_tab(Vector2i(4, 1), TabBaseScript.Faction.RIVAL, "AI Rival 1", true)
+	_spawn_tab(Vector2i(4, 3), TabBaseScript.Faction.RIVAL, "AI Rival 2", true)
+	for pos in [Vector2i(2, 1), Vector2i(2, 2), Vector2i(3, 2), Vector2i(3, 3)]:
+		_spawn_tab(pos, TabBaseScript.Faction.NEUTRAL, "Blank Tab", false)
+
+	if not BattleManager.match_ended.is_connected(_on_attract_match_ended):
+		BattleManager.match_ended.connect(_on_attract_match_ended)
+
+# Restores normal audio/UI state; the caller disposes of the Battle node.
+func stop_attract_mode() -> void:
+	if not is_attract_mode:
+		return
+	is_attract_mode = false
+	_attract_restart_timer = -1.0
+	if BattleManager.match_ended.is_connected(_on_attract_match_ended):
+		BattleManager.match_ended.disconnect(_on_attract_match_ended)
+	if hud and is_instance_valid(hud):
+		hud.visible = true
+	AudioSynth.set_attract_mode(false)
+
+func _clear_attract_board() -> void:
+	BattleManager.clear_focused_tab()
+	grid_manager.clear_tabs()
+	var keep: Array = [grid_manager, triangulation_overlay, rival_ai, player_ai]
+	for child in world_container.get_children():
+		if child in keep:
+			continue
+		world_container.remove_child(child)
+		child.queue_free()
+	_player_tab_1 = null
+	_player_tab_2 = null
+	if triangulation_overlay.has_method("set_triangulation"):
+		triangulation_overlay.set_triangulation(false, [])
+
+func _on_attract_match_ended(_victory: bool, _reason: String) -> void:
+	if is_attract_mode:
+		_attract_restart_timer = 1.4
+
+func _restart_attract_skirmish() -> void:
+	if is_attract_mode:
+		start_attract_mode()
+
+func _count_living_tabs(faction_name: String) -> int:
+	var count: int = 0
+	for tab in get_tree().get_nodes_in_group("tabs"):
+		if is_instance_valid(tab) and tab.has_method("is_owned_by") and tab.is_owned_by(faction_name) and tab.has_method("is_alive") and tab.is_alive():
+			count += 1
+	return count
+
+func _process_attract_mode(delta: float) -> void:
+	if _attract_restart_timer > 0.0:
+		_attract_restart_timer -= delta
+		if _attract_restart_timer <= 0.0:
+			_restart_attract_skirmish()
+		return
+	if not BattleManager.is_match_active:
+		return
+
+	var player_alive := _count_living_tabs("player")
+	var rival_alive := _count_living_tabs("rival")
+	if player_alive == 0 or rival_alive == 0:
+		BattleManager.end_match(player_alive > 0, "Attract skirmish decided")
 
 func _process(delta: float) -> void:
 	_process_shake(delta)
+	if is_attract_mode:
+		_process_attract_mode(delta)
+		return
 	if _tutorial_step == 0:
 		return
 	_update_tutorial_highlight()
@@ -110,6 +246,39 @@ func _on_triangulation_detected(is_active: bool, l_tabs: Array) -> void:
 		triangulation_overlay.set_triangulation(is_active, l_tabs)
 	if _tutorial_step == 4 and is_active:
 		_finish_tutorial()
+
+func _on_triangulation_purge(_purge_count: int) -> void:
+	if not is_instance_valid(self):
+		return
+	# Deal 150 player-faction damage to all active enemies on screen.
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		if is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and enemy.has_method("take_damage"):
+			enemy.take_damage(150.0, "player")
+	# Heal all living player tabs by +25 HP.
+	for tab in get_tree().get_nodes_in_group("tabs"):
+		if is_instance_valid(tab) and not tab.is_queued_for_deletion() and tab.has_method("is_player") and tab.is_player() and tab.has_method("is_alive") and tab.is_alive() and tab.has_method("heal"):
+			tab.heal(25.0)
+	add_shake_trauma(0.5)
+	_show_purge_banner()
+
+func _show_purge_banner() -> void:
+	var label := Label.new()
+	label.text = "DEFRAG PURGE! +25 COINS"
+	label.add_theme_font_override("font", VisualThemeLib.mono_text_font())
+	label.add_theme_font_size_override("font_size", 22)
+	label.add_theme_color_override("font_color", VisualThemeLib.AMBER)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.z_index = 50
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var world_parent := world_container if is_instance_valid(world_container) else self
+	world_parent.add_child(label)
+	var vp := get_viewport().get_visible_rect().size
+	label.position = Vector2(vp.x * 0.5 - 140.0, 120.0)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(label, "position:y", label.position.y - 40.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(label, "modulate:a", 0.0, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(label.queue_free)
 
 func _on_build_tower_requested() -> void:
 	# BattleManager.try_build_tower_on_focused_tab() has already validated the
@@ -166,7 +335,7 @@ func _process_shake(delta: float) -> void:
 # --- Keyboard shortcuts ------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not BattleManager.is_match_active or get_tree().paused:
+	if is_attract_mode or not BattleManager.is_match_active or get_tree().paused:
 		return
 	if not (event is InputEventKey) or not event.pressed or event.echo:
 		return

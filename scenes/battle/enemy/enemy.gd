@@ -18,6 +18,10 @@ enum EnemyType {
 
 @export var enemy_type: EnemyType = EnemyType.POP_UP_SWARM
 
+# Faction that owns this wave. Defaults to rival for all legacy call sites;
+# attract mode also spawns player-owned waves for the opposing AI controller.
+var faction: String = "rival"
+
 const SPRITE_PATHS := {
 	EnemyType.POP_UP_SWARM: "res://assets/sprites/enemy_popup.tres",
 	EnemyType.COOKIE_TRACKER: "res://assets/sprites/enemy_cookie.tres",
@@ -72,9 +76,16 @@ func _ready() -> void:
 	_setup_sprite()
 	queue_redraw()
 
-# All marching bots are rival-owned combatants. Exposed for cross-node faction guards.
+# Exposed for cross-node faction guards.
 func owner_faction() -> String:
-	return "rival"
+	return faction
+
+func set_faction(value: String) -> void:
+	faction = "player" if value == "player" else "rival"
+	queue_redraw()
+
+func _target_faction() -> String:
+	return "player" if faction == "rival" else "rival"
 
 func _get_world_parent() -> Node:
 	if get_tree() == null:
@@ -149,6 +160,13 @@ func init_enemy(type: EnemyType, spawn_pos: Vector2) -> void:
 	_setup_sprite()
 	queue_redraw()
 
+func apply_wave_scaling(scale: float) -> void:
+	max_hp = max_hp * scale
+	current_hp = current_hp * scale
+	base_speed = base_speed * minf(1.6, 1.0 + (scale - 1.0) * 0.35)
+	move_speed = base_speed
+	queue_redraw()
+
 func _process(delta: float) -> void:
 	if hit_flash > 0.0:
 		hit_flash = maxf(0.0, hit_flash - delta * 5.0)
@@ -188,33 +206,34 @@ func _process(delta: float) -> void:
 			_steal_coins()
 
 func _find_target() -> void:
+	var wanted_faction := _target_faction()
 	if target_tab != null and is_instance_valid(target_tab):
 		if target_tab.has_method("is_alive") and not target_tab.is_alive():
 			target_tab = null
-		elif target_tab.has_method("is_player") and not target_tab.is_player():
+		elif target_tab.has_method("is_owned_by") and not target_tab.is_owned_by(wanted_faction):
 			target_tab = null
 
 	if target_tab == null:
 		var bm = get_node_or_null("/root/BattleManager")
-		var player_tabs := get_tree().get_nodes_in_group("tabs").filter(
-			func(t): return is_instance_valid(t) and t.has_method("is_player") and t.is_player() and t.is_alive()
+		var enemy_tabs := get_tree().get_nodes_in_group("tabs").filter(
+			func(t): return is_instance_valid(t) and t.has_method("is_owned_by") and t.is_owned_by(wanted_faction) and t.has_method("is_alive") and t.is_alive()
 		)
-		if player_tabs.is_empty():
+		if enemy_tabs.is_empty():
 			return
 
-		# Malware Brute prioritizes L-shape corner tabs
+		# Malware Brute prioritizes an L-shape corner held by the target faction.
 		if enemy_type == EnemyType.MALWARE_BRUTE and bm and not bm.triangulation_nodes.is_empty():
 			var l_tabs = bm.triangulation_nodes.filter(
-				func(t): return is_instance_valid(t) and t.has_method("is_alive") and t.is_alive()
+				func(t): return is_instance_valid(t) and t.has_method("is_owned_by") and t.is_owned_by(wanted_faction) and t.has_method("is_alive") and t.is_alive()
 			)
 			if not l_tabs.is_empty():
 				target_tab = l_tabs[0]
 				return
 
-		# Otherwise target closest player tab
+		# Otherwise target the closest opposing tab.
 		var closest_tab: Node2D = null
 		var min_dist: float = 999999.0
-		for t in player_tabs:
+		for t in enemy_tabs:
 			var d := global_position.distance_to(t.global_position)
 			if d < min_dist:
 				min_dist = d
@@ -226,7 +245,7 @@ func _interact_with_tab(delta: float) -> void:
 		EnemyType.POP_UP_SWARM:
 			# Fast rush explosion
 			if is_instance_valid(target_tab) and target_tab.has_method("take_damage"):
-				target_tab.take_damage(15.0, "rival")
+				target_tab.take_damage(15.0, faction)
 			_spawn_explosion()
 			queue_free()
 		EnemyType.MALWARE_BRUTE:
@@ -235,7 +254,7 @@ func _interact_with_tab(delta: float) -> void:
 			if attack_timer >= 1.2:
 				attack_timer = 0.0
 				if is_instance_valid(target_tab) and target_tab.has_method("take_damage"):
-					target_tab.take_damage(20.0, "rival")
+					target_tab.take_damage(20.0, faction)
 				_add_shake_trauma(0.35)
 				var synth = get_node_or_null("/root/AudioSynth")
 				if synth and synth.has_method("play_strike"):
@@ -245,11 +264,36 @@ func _interact_with_tab(delta: float) -> void:
 			pass
 
 func _steal_coins() -> void:
-	var bm = get_node_or_null("/root/BattleManager")
-	if bm and bm.coins > 5 and coins_stolen_by_this_enemy < MAX_STOLEN_COINS:
-		bm.spend_coins(5)
-		coins_stolen_by_this_enemy += 5
-		_show_steal_popup("-5 COINS!")
+	if coins_stolen_by_this_enemy >= MAX_STOLEN_COINS:
+		return
+
+	if faction == "rival":
+		# Pinned System Tab blocks Cookie Tracker theft.
+		var has_pinned := false
+		if get_tree() != null:
+			for tab in get_tree().get_nodes_in_group("tabs"):
+				if is_instance_valid(tab) and tab.has_method("is_player") and tab.is_player() and tab.has_method("is_alive") and tab.is_alive() and String(tab.get("archetype_id")) == "pinned":
+					has_pinned = true
+					break
+		if has_pinned:
+			_show_steal_popup("BLOCKED BY PINNED TAB")
+			return
+		var bm = get_node_or_null("/root/BattleManager")
+		if bm and bm.coins > 5:
+			bm.spend_coins(5)
+			coins_stolen_by_this_enemy += 5
+			_show_steal_popup("-5 COINS!")
+		return
+
+	# Player-owned waves in attract mode drain the rival controller's wallet.
+	for ai in get_tree().get_nodes_in_group("ai_controllers"):
+		if ai == null or not ("rival_coins" in ai) or not ("faction" in ai):
+			continue
+		if int(ai.rival_coins) > 5 and String(ai.get("faction")) == "rival":
+			ai.rival_coins -= 5
+			coins_stolen_by_this_enemy += 5
+			_show_steal_popup("-5 COINS!")
+			return
 
 func _show_steal_popup(text: String) -> void:
 	var lbl := Label.new()
@@ -273,7 +317,8 @@ func apply_slow(duration: float) -> void:
 	queue_redraw()
 
 func take_damage(amount: float, attacker_faction: String = "player") -> void:
-	if attacker_faction != "player":
+	# A wave can only be hit by the faction it is fighting against.
+	if attacker_faction == faction:
 		return
 
 	current_hp = maxf(0.0, current_hp - amount)
@@ -287,13 +332,63 @@ func take_damage(amount: float, attacker_faction: String = "player") -> void:
 		_on_defeated()
 
 func _on_defeated() -> void:
-	var bm = get_node_or_null("/root/BattleManager")
-	if bm:
-		var refund := int(coins_stolen_by_this_enemy * 0.5)
-		bm.add_coins(bm.ENEMY_KILL_BOUNTY + refund)
+	var refund := int(coins_stolen_by_this_enemy * 0.5)
+	if faction == "rival":
+		var bm = get_node_or_null("/root/BattleManager")
+		if bm:
+			bm.add_coins(bm.ENEMY_KILL_BOUNTY + refund)
+			if bm.is_endless_mode:
+				bm.add_endless_score(50 * bm.endless_wave)
+		# Media tab nearby kill bonus.
+		_award_media_nearby_bonus()
+	else:
+		for ai in get_tree().get_nodes_in_group("ai_controllers"):
+			if ai == null or not ("rival_coins" in ai) or not ("faction" in ai):
+				continue
+			if String(ai.get("faction")) == "rival":
+				ai.rival_coins += BattleManager.ENEMY_KILL_BOUNTY + refund
+				break
+		var bm2 = get_node_or_null("/root/BattleManager")
+		if bm2 != null and bm2.is_endless_mode:
+			bm2.add_endless_score(50 * bm2.endless_wave)
 	_spawn_explosion()
 	enemy_defeated.emit(self)
 	queue_free()
+
+func _award_media_nearby_bonus() -> void:
+	if get_tree() == null:
+		return
+	var media_tab: Node = null
+	for tab in get_tree().get_nodes_in_group("tabs"):
+		if not is_instance_valid(tab) or tab.is_queued_for_deletion():
+			continue
+		if not (tab.has_method("is_player") and tab.is_player()):
+			continue
+		if String(tab.get("archetype_id")) != "media":
+			continue
+		if global_position.distance_to(tab.global_position) <= 220.0:
+			media_tab = tab
+			break
+	if media_tab == null:
+		return
+	var bm = get_node_or_null("/root/BattleManager")
+	if bm and bm.has_method("add_coins"):
+		bm.add_coins(5)
+	# Floating popup on the media tab.
+	var lbl := Label.new()
+	lbl.text = "+5 AD REV!"
+	lbl.add_theme_font_override("font", VisualThemeLib.ui_text_font())
+	lbl.add_theme_color_override("font_color", VisualThemeLib.CYAN)
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.position = media_tab.global_position + Vector2(-20, -30)
+	lbl.z_index = 30
+	var wp := media_tab.get_parent() if media_tab.get_parent() else self
+	wp.add_child(lbl)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lbl, "position:y", lbl.position.y - 20.0, 0.7)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.7)
+	tw.chain().tween_callback(lbl.queue_free)
 
 func _accent_color() -> Color:
 	match enemy_type:

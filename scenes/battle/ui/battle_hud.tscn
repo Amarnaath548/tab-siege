@@ -349,6 +349,11 @@ size_flags_vertical = 4
 max_value = 30.0
 show_percentage = false
 
+[node name="EndlessScoreLabel" type="Label" parent="TopChrome/URLBar/CenterHBox"]
+layout_mode = 2
+visible = false
+text = "SCORE: 0"
+
 [node name="BottomDock" type="Panel" parent="."]
 custom_minimum_size = Vector2(1280, 68)
 anchors_preset = 12
@@ -528,6 +533,19 @@ layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.85, 0.2, 1)
 theme_override_font_sizes/font_size = 20
 text = "+2 PINS EARNED"
+horizontal_alignment = 1
+
+[node name="EndlessStatsLabel" type="Label" parent="EndModal/Panel/VBox"]
+layout_mode = 2
+visible = false
+text = ""
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="NewRecordLabel" type="Label" parent="EndModal/Panel/VBox"]
+layout_mode = 2
+visible = false
+text = "NEW RECORD!"
 horizontal_alignment = 1
 
 [node name="Spacer" type="Control" parent="EndModal/Panel/VBox"]

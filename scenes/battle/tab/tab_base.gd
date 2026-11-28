@@ -22,6 +22,11 @@ enum Faction {
 @export var tab_title: String = "Tab #1"
 @export var max_hp: float = 100.0
 
+var archetype_id: String = "standard"
+var income_multiplier: float = 1.0
+var is_draggable: bool = true
+var max_tower_slots: int = 4
+
 var current_hp: float = 100.0
 var is_active_focused: bool = false
 var is_mouse_hover: bool = false
@@ -211,8 +216,36 @@ func _ready() -> void:
 	_update_visual_nodes()
 	queue_redraw()
 
+func apply_archetype(id: String) -> void:
+	var gd = get_node_or_null("/root/GameData") if is_inside_tree() else null
+	var def: Dictionary = {}
+	if gd and gd.has_method("get_archetype_def"):
+		def = gd.get_archetype_def(id)
+	else:
+		# Fallback definitions mirror GameData.TAB_ARCHETYPES.
+		var defs := {
+			"standard": {"max_hp": 100.0, "income_mult": 1.0, "can_drag": true, "max_towers": 4},
+			"media": {"max_hp": 80.0, "income_mult": 1.35, "can_drag": true, "max_towers": 4},
+			"pinned": {"max_hp": 135.0, "income_mult": 1.0, "can_drag": false, "max_towers": 4},
+			"devtools": {"max_hp": 100.0, "income_mult": 1.0, "can_drag": true, "max_towers": 3}
+		}
+		def = defs.get(id, defs["standard"])
+	if def.is_empty():
+		id = "standard"
+		def = {"max_hp": 100.0, "income_mult": 1.0, "can_drag": true, "max_towers": 4}
+	archetype_id = id
+	max_hp = float(def.get("max_hp", 100.0))
+	current_hp = max_hp
+	income_multiplier = float(def.get("income_mult", 1.0))
+	is_draggable = bool(def.get("can_drag", true))
+	max_tower_slots = int(def.get("max_towers", 4))
+	queue_redraw()
+
 func set_faction(new_faction: Faction) -> void:
 	faction = new_faction
+	# Archetype passives are player-only; reset on capture/recapture.
+	if new_faction != Faction.PLAYER:
+		apply_archetype("standard")
 
 	# A captured tab can never remain the player's focused tab.
 	if not is_player():
@@ -236,6 +269,15 @@ func set_faction(new_faction: Faction) -> void:
 	queue_redraw()
 
 func is_player() -> bool: return faction == Faction.PLAYER
+
+func _adjacent_to_devtools(grid_pos: Vector2i) -> bool:
+	if grid_manager == null:
+		return false
+	for npos in [grid_pos + Vector2i(1,0), grid_pos + Vector2i(-1,0), grid_pos + Vector2i(0,1), grid_pos + Vector2i(0,-1)]:
+		var t = grid_manager.get_tab_at(npos)
+		if is_instance_valid(t) and t != self and t.has_method("is_player") and t.is_player() and not (t.has_method("is_inert") and t.is_inert()) and String(t.get("archetype_id")) == "devtools":
+			return true
+	return false
 func is_rival() -> bool: return faction == Faction.RIVAL
 func is_neutral() -> bool: return faction == Faction.NEUTRAL
 
@@ -354,6 +396,9 @@ func _process(delta: float) -> void:
 			fire_multiplier = gd.get_focus_boost_multiplier() if gd else 1.5
 		else:
 			fire_multiplier = 0.5 # Unfocused tabs fire at 50% rate
+		# DevTools aura: +20% fire rate for orthogonally adjacent friendly tabs.
+		if _adjacent_to_devtools(grid_manager.get_tab_grid_pos(self) if grid_manager else Vector2i(-1,-1)):
+			fire_multiplier = fire_multiplier * 1.20
 	
 	var can_fire := not is_inert() and not is_dragging
 	for tower in towers:
@@ -505,7 +550,14 @@ func merge_cascade() -> void:
 					t2.queue_free()
 
 					# Upgrade surviving turret t1 to tier + 1
-					t1.set_tier((int(t1.tier) + 1) as TabTower.Tier)
+					var new_tier: int = int(t1.tier) + 1
+					t1.set_tier(new_tier as TabTower.Tier)
+					if new_tier == 4 and is_player():
+						var bm = get_node_or_null("/root/BattleManager")
+						if bm and bm.is_match_active and not bm.is_attract_mode:
+							var gd = get_node_or_null("/root/GameData")
+							if gd and gd.has_method("unlock_achievement"):
+								gd.unlock_achievement("t4_cache_cannon")
 
 					var synth = get_node_or_null("/root/AudioSynth") if is_inside_tree() else null
 					if synth:
@@ -523,6 +575,8 @@ func merge_cascade() -> void:
 
 # Tab Drag Relocation
 func _start_drag() -> void:
+	if not is_draggable:
+		return
 	if drag_cooldown_timer > 0.0:
 		# On 15s cooldown (pinned), cannot drag
 		return
@@ -568,6 +622,9 @@ func _end_drag(drop_mouse_pos: Vector2) -> void:
 		pos_tween.tween_property(self, "position", target_pos, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		# Trigger inert downtime (scaled by drag_relocation upgrade) and cooldown
 		inert_timer = gd.get_drag_inert_duration() if gd else 3.0
+		# DevTools adjacent aura reduces post-drag inert downtime by 20%.
+		if grid_manager != null and _adjacent_to_devtools(target_grid_pos):
+			inert_timer = inert_timer * 0.8
 		drag_cooldown_timer = cooldown
 		var synth = get_node_or_null("/root/AudioSynth")
 		if synth:
@@ -637,7 +694,7 @@ func apply_sacrifice_shield(duration: float) -> void:
 	shield_timer = duration
 	queue_redraw()
 
-func take_damage(amount: float, attacker_faction: String) -> void:
+func take_damage(amount: float, attacker_faction: String, source: String = "") -> void:
 	# Hard faction guard: a tab can never be damaged by its own faction.
 	if owner_faction() == attacker_faction:
 		return
@@ -660,6 +717,10 @@ func take_damage(amount: float, attacker_faction: String) -> void:
 		_hit_flash_tween.kill()
 	_hit_flash_tween = create_tween()
 	_hit_flash_tween.tween_property(self, "modulate", Color.WHITE, 0.1).from(Color(8.0, 8.0, 8.0, 1.0))
+
+	# Pinned System Tab reduces cursor-strike damage by 25%.
+	if archetype_id == "pinned" and source == "strike":
+		amount = amount * 0.75
 
 	current_hp = maxf(0.0, current_hp - amount)
 	queue_redraw()
@@ -749,6 +810,8 @@ func _generate_player_tab_title() -> String:
 	return "Tab #%d" % next_num
 
 func add_tower(tier: TabTower.Tier = TabTower.Tier.TIER_1) -> bool:
+	if towers.size() >= max_tower_slots:
+		return false
 	var tower: TabTower = TowerScene.instantiate()
 	tower.tier = tier
 	tower.faction = "player" if is_player() else ("rival" if is_rival() else "neutral")
@@ -931,6 +994,30 @@ func _draw() -> void:
 	# Tab title.
 	var font := VisualThemeLib.ui_text_font()
 	var text_col := VisualThemeLib.TEXT_PRIMARY if faction != Faction.NEUTRAL else VisualThemeLib.TEXT_SECONDARY
+
+	# Archetype badge (player tabs only).
+	if is_player() and archetype_id != "standard":
+		var badge_col: Color = VisualThemeLib.CYAN
+		var badge_text: String = "▶"
+		match archetype_id:
+			"media":
+				badge_col = VisualThemeLib.PURPLE
+				badge_text = "▶"
+			"pinned":
+				badge_col = VisualThemeLib.AMBER
+				badge_text = "📌"
+			"devtools":
+				badge_col = VisualThemeLib.GREEN
+				badge_text = "{}"
+		draw_string(
+			font,
+			Vector2(-tab_w * 0.5 + 4.0, -tab_h * 0.5 + 18.0),
+			badge_text,
+			HORIZONTAL_ALIGNMENT_LEFT,
+			12,
+			10,
+			badge_col
+		)
 	draw_string(
 		font,
 		Vector2(-tab_w * 0.5 + 20.0, -tab_h * 0.5 + 18.0),

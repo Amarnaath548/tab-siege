@@ -10,6 +10,19 @@ const MAX_PLAYERS: int = 8
 
 var _sounds: Dictionary = {}
 
+# Web browsers require a real user gesture before WebAudio can start. On native
+# builds the gate is open from boot; on Web the first click/key unlocks it.
+var _web_audio_unlocked: bool = not OS.has_feature("web")
+# Deterministic hook for the headless suite: forces the browser gate logic even
+# when the test runner reports a native platform. Never enabled by gameplay.
+var _force_web_gate: bool = false
+var _attract_mode: bool = false
+const ATTRACT_VOLUME_LINEAR: float = 0.25
+
+func set_web_gate_for_test(force_web: bool, unlocked: bool) -> void:
+	_force_web_gate = force_web
+	_web_audio_unlocked = unlocked
+
 func _ready() -> void:
 	# Instantiate a pool of AudioStreamPlayers
 	for i in range(MAX_PLAYERS):
@@ -25,8 +38,49 @@ func apply_volume_settings() -> void:
 	var gd = get_node_or_null("/root/GameData")
 	var master: float = float(gd.settings.get("master_volume", 1.0)) if gd else 1.0
 	var sfx: float = float(gd.settings.get("sfx_volume", 1.0)) if gd else 1.0
-	var combined: float = clampf(master * sfx, 0.0001, 1.0)
+	var attenuation: float = ATTRACT_VOLUME_LINEAR if _attract_mode else 1.0
+	var combined: float = clampf(master * sfx * attenuation, 0.0001, 1.0)
 	AudioServer.set_bus_volume_db(0, linear_to_db(combined))
+
+# Opens the WebAudio context on the first real mouse/key press. Never consumes
+# the event, so the same click can still hit a UI button.
+func _input(event: InputEvent) -> void:
+	if _web_audio_unlocked:
+		return
+
+	var pressed: bool = false
+	if event is InputEventMouseButton:
+		pressed = (event as InputEventMouseButton).pressed
+	elif event is InputEventKey:
+		var key_event := event as InputEventKey
+		pressed = key_event.pressed and not key_event.echo
+	if not pressed:
+		return
+
+	_web_audio_unlocked = true
+	_play_silent_unlock_blip()
+	apply_volume_settings()
+
+# A zero-amplitude PCM buffer gives Chromium/Safari/Firefox a concrete playback
+# to attach to the gesture. The player is reused by the next real sound.
+func _play_silent_unlock_blip() -> void:
+	if _players.is_empty():
+		return
+	var silent_stream := _generate_tone(0.01, 440.0, 440.0, "sine", 0.0)
+	var player: AudioStreamPlayer = _players[0]
+	player.stream = silent_stream
+	player.pitch_scale = 1.0
+	player.volume_db = -80.0
+	player.play()
+
+func set_attract_mode(enabled: bool) -> void:
+	if _attract_mode == enabled:
+		return
+	_attract_mode = enabled
+	apply_volume_settings()
+
+func is_web_audio_unlocked() -> bool:
+	return _web_audio_unlocked
 
 func _notification(what: int) -> void:
 	match what:
@@ -43,7 +97,9 @@ func stop_all() -> void:
 	_sounds.clear()
 
 func _play_sound(sound_name: String, pitch_scale: float = 1.0, volume_db: float = -4.0, pitch_jitter: float = 0.0) -> void:
-	if not _sounds.has(sound_name):
+	if (OS.has_feature("web") or _force_web_gate) and not _web_audio_unlocked:
+		return
+	if _players.is_empty() or not _sounds.has(sound_name):
 		return
 	var stream: AudioStreamWAV = _sounds[sound_name]
 	var player: AudioStreamPlayer = _players[_player_index]

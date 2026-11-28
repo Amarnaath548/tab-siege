@@ -7,15 +7,44 @@ const SAVE_PATH: String = "user://tab_siege_save.json"
 
 signal pins_updated(new_amount: int)
 signal upgrade_unlocked(upgrade_id: String, new_level: int)
+signal achievement_unlocked(achievement_id: String, title: String, pin_reward: int)
 
 var pins: int = 0
 var battles_played: int = 0
 var battles_won: int = 0
 var tutorial_done: bool = false
 
+# Endless Stress-Test leaderboard (top 5).
+var endless_high_scores: Array = []
+
 # Browser stage progression and persisted settings.
 var unlocked_stage: int = 0
 var selected_stage: int = 0
+
+# Tab archetypes.
+const TAB_ARCHETYPES: Dictionary = {
+	"standard": {"id": "standard", "name": "Standard Tab", "cost": 0, "max_hp": 100.0, "income_mult": 1.0, "can_drag": true, "max_towers": 4, "desc": "Balanced browser tab with full mobility and 4 turret slots."},
+	"media": {"id": "media", "name": "Media Tab", "cost": 2, "max_hp": 80.0, "income_mult": 1.35, "can_drag": true, "max_towers": 4, "desc": "+35% focus income and +5 coins on nearby kills. Fragile (80 HP)."},
+	"pinned": {"id": "pinned", "name": "Pinned System Tab", "cost": 3, "max_hp": 135.0, "income_mult": 1.0, "can_drag": false, "max_towers": 4, "desc": "135 HP, -25% strike damage, blocks Cookie Tracker theft. Cannot be dragged."},
+	"devtools": {"id": "devtools", "name": "DevTools Tab", "cost": 3, "max_hp": 100.0, "income_mult": 1.0, "can_drag": true, "max_towers": 3, "desc": "Orthogonal friendly tabs gain +20% fire rate & -20% inert time. Max 3 towers."}
+}
+
+var unlocked_archetypes: Array = ["standard"]
+var equipped_loadout: Array = ["standard", "standard"]
+
+# Achievements.
+const ACHIEVEMENT_DEFS: Array[Dictionary] = [
+	{"id": "first_triangulation", "title": "Triangulation Architect", "desc": "Win a battle via 30s L-Shape Triangulation.", "pin_reward": 1, "icon": "TRI"},
+	{"id": "flawless_session", "title": "Zero Packet Loss", "desc": "Win a battle without losing a single player tab.", "pin_reward": 1, "icon": "SHD"},
+	{"id": "speed_runner", "title": "Sub-2:00 Overclock", "desc": "Win a battle with 60s or more remaining.", "pin_reward": 1, "icon": "SPD"},
+	{"id": "t4_cache_cannon", "title": "Cache Overflow", "desc": "Merge turrets up to a Tier-4 Cache Cannon in battle.", "pin_reward": 1, "icon": "T4"},
+	{"id": "campaign_complete", "title": "Root Access", "desc": "Clear all 4 browser session stages.", "pin_reward": 2, "icon": "ROOT"},
+	{"id": "archetype_collector", "title": "Full Tab Bar", "desc": "Unlock Media, Pinned, and DevTools tab archetypes.", "pin_reward": 1, "icon": "TAB"},
+	{"id": "endless_survivor", "title": "Stress-Test Veteran", "desc": "Reach Wave 5 or higher in Endless Stress-Test.", "pin_reward": 1, "icon": "WAV"},
+	{"id": "defrag_master", "title": "Serial Defragger", "desc": "Trigger 3 or more Defrag Purges in one Endless run.", "pin_reward": 2, "icon": "PRG"}
+]
+
+var unlocked_achievements: Dictionary = {}
 var settings: Dictionary = {
 	"master_volume": 1.0,
 	"sfx_volume": 1.0,
@@ -164,6 +193,65 @@ func get_drag_inert_duration() -> float:
 	var lvl: int = upgrades.get("drag_relocation", 0)
 	return maxf(1.5, 3.0 - (lvl * 0.5))
 
+func is_achievement_unlocked(id: String) -> bool:
+	return unlocked_achievements.has(id)
+
+func get_achievement_progress() -> Vector2i:
+	return Vector2i(unlocked_achievements.size(), ACHIEVEMENT_DEFS.size())
+
+func unlock_achievement(id: String) -> bool:
+	var def: Dictionary = {}
+	for a in ACHIEVEMENT_DEFS:
+		if String(a.get("id", "")) == id:
+			def = a
+			break
+	if def.is_empty():
+		return false
+	if unlocked_achievements.has(id):
+		return false
+	unlocked_achievements[id] = Time.get_date_string_from_system()
+	var reward: int = int(def.get("pin_reward", 0))
+	if reward > 0:
+		add_pins(reward)
+	achievement_unlocked.emit(id, String(def.get("title", id)), reward)
+	save_data()
+	return true
+
+func get_archetype_def(archetype_id: String) -> Dictionary:
+	if TAB_ARCHETYPES.has(archetype_id):
+		return TAB_ARCHETYPES[archetype_id].duplicate()
+	return TAB_ARCHETYPES["standard"].duplicate()
+
+func unlock_archetype(archetype_id: String) -> bool:
+	if not TAB_ARCHETYPES.has(archetype_id):
+		return false
+	if unlocked_archetypes.has(archetype_id):
+		return false
+	var cost: int = int(TAB_ARCHETYPES[archetype_id].get("cost", 0))
+	if pins < cost:
+		return false
+	pins -= cost
+	unlocked_archetypes.append(archetype_id)
+	pins_updated.emit(pins)
+	if unlocked_archetypes.has("media") and unlocked_archetypes.has("pinned") and unlocked_archetypes.has("devtools"):
+		unlock_achievement("archetype_collector")
+	save_data()
+	return true
+
+func equip_archetype_slot(slot_idx: int, archetype_id: String) -> bool:
+	if slot_idx < 0 or slot_idx > 1:
+		return false
+	if not TAB_ARCHETYPES.has(archetype_id):
+		return false
+	if not unlocked_archetypes.has(archetype_id):
+		return false
+	# Ensure array sized.
+	while equipped_loadout.size() < 2:
+		equipped_loadout.append("standard")
+	equipped_loadout[slot_idx] = archetype_id
+	save_data()
+	return true
+
 func add_pins(amount: int) -> void:
 	pins += amount
 	pins_updated.emit(pins)
@@ -199,6 +287,34 @@ func record_battle_result(won: bool, pins_earned: int) -> void:
 	add_pins(pins_earned)
 	save_data()
 
+func record_endless_run(score: int, survival_time: float, wave: int, purges: int) -> bool:
+	var entry := {
+		"score": int(score),
+		"survival_time": float(survival_time),
+		"wave": int(wave),
+		"purges": int(purges),
+		"date": Time.get_date_string_from_system()
+	}
+	endless_high_scores.append(entry)
+	# Sort descending by score, tie-breaker survival_time (descending).
+	endless_high_scores.sort_custom(func(a: Dictionary, b: Dictionary):
+		if int(a.get("score", 0)) != int(b.get("score", 0)):
+			return int(a.get("score", 0)) > int(b.get("score", 0))
+		return float(a.get("survival_time", 0.0)) > float(b.get("survival_time", 0.0))
+	)
+	# Trim to top 5.
+	while endless_high_scores.size() > 5:
+		endless_high_scores.pop_back()
+	save_data()
+	# New personal best if the run is rank #1.
+	return endless_high_scores.size() > 0 and endless_high_scores[0].get("score", -1) == int(score) and endless_high_scores[0].get("survival_time", -1.0) == float(survival_time)
+
+func format_survival_time(seconds: float) -> String:
+	var s: int = int(round(seconds))
+	var mins: int = s / 60
+	var secs: int = s % 60
+	return "%02d:%02d" % [mins, secs]
+
 func save_data() -> void:
 	var data: Dictionary = {
 		"pins": pins,
@@ -208,7 +324,11 @@ func save_data() -> void:
 		"tutorial_done": tutorial_done,
 		"unlocked_stage": unlocked_stage,
 		"selected_stage": selected_stage,
-		"settings": settings
+		"settings": settings,
+		"endless_high_scores": endless_high_scores,
+		"unlocked_archetypes": unlocked_archetypes,
+		"equipped_loadout": equipped_loadout,
+		"unlocked_achievements": unlocked_achievements
 	}
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
@@ -252,6 +372,39 @@ func apply_loaded_data(data: Dictionary) -> bool:
 			if saved_settings.has(k):
 				settings[k] = saved_settings[k]
 	apply_settings()
+
+	# Endless leaderboard with safe fallback.
+	var saved_scores = data.get("endless_high_scores", [])
+	if saved_scores is Array:
+		endless_high_scores.clear()
+		for e in saved_scores:
+			if e is Dictionary:
+				endless_high_scores.append(e)
+
+	# Archetypes with safe fallback.
+	var saved_unlocked = data.get("unlocked_archetypes", [])
+	if saved_unlocked is Array:
+		unlocked_archetypes.clear()
+		for a in saved_unlocked:
+			if TAB_ARCHETYPES.has(String(a)):
+				unlocked_archetypes.append(String(a))
+	if not unlocked_archetypes.has("standard"):
+		unlocked_archetypes.append("standard")
+
+	var saved_loadout = data.get("equipped_loadout", [])
+	if saved_loadout is Array:
+		equipped_loadout = ["standard", "standard"]
+		for i in range(mini(saved_loadout.size(), 2)):
+			var aid := String(saved_loadout[i])
+			if TAB_ARCHETYPES.has(aid) and unlocked_archetypes.has(aid):
+				equipped_loadout[i] = aid
+
+	# Achievements with safe fallback.
+	var saved_ach = data.get("unlocked_achievements", {})
+	if saved_ach is Dictionary:
+		unlocked_achievements.clear()
+		for k in saved_ach.keys():
+			unlocked_achievements[String(k)] = String(saved_ach[k])
 	return true
 
 func get_selected_stage_def() -> Dictionary:
@@ -287,6 +440,9 @@ func unlock_next_stage() -> bool:
 	if STAGE_DEFS.is_empty() or selected_stage != unlocked_stage:
 		return false
 	if unlocked_stage >= STAGE_DEFS.size() - 1:
+		# Beating the final stage grants Root Access.
+		unlock_achievement("campaign_complete")
+		save_data()
 		return false
 	unlocked_stage += 1
 	save_data()

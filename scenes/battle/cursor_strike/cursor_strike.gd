@@ -108,7 +108,7 @@ func _trigger_impact() -> void:
 	_add_shake_trauma(0.40)
 
 	if is_instance_valid(target_node) and target_node.has_method("take_damage"):
-		target_node.take_damage(damage, faction)
+		target_node.take_damage(damage, faction, "strike")
 
 	strike_impacted.emit(target_node)
 	queue_redraw()

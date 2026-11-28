@@ -1,0 +1,145 @@
+[gd_scene load_steps=5 format=3 uid="uid://b7t1tl3scr3n0001"]
+
+[ext_resource type="Script" path="res://scenes/title/title_screen.gd" id="1_title"]
+[ext_resource type="Script" path="res://scenes/title/title_vignette.gd" id="2_vignette"]
+[ext_resource type="Script" path="res://scenes/title/l_shape_badge.gd" id="3_badge"]
+
+[node name="TitleScreen" type="CanvasLayer"]
+layer = 0
+script = ExtResource("1_title")
+
+[node name="BattleHost" type="Node" parent="."]
+
+[node name="Overlay" type="Control" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Vignette" type="Control" parent="Overlay"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("2_vignette")
+
+[node name="Card" type="PanelContainer" parent="Overlay"]
+custom_minimum_size = Vector2(520, 430)
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = -215.0
+offset_right = 260.0
+offset_bottom = 215.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="Overlay/Card"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TabStrip" type="HBoxContainer" parent="Overlay/Card/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TabA" type="PanelContainer" parent="Overlay/Card/VBox/TabStrip"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Label" type="Label" parent="Overlay/Card/VBox/TabStrip/TabA"]
+layout_mode = 2
+text = "DEFEND"
+horizontal_alignment = 1
+
+[node name="TabB" type="PanelContainer" parent="Overlay/Card/VBox/TabStrip"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Label" type="Label" parent="Overlay/Card/VBox/TabStrip/TabB"]
+layout_mode = 2
+text = "BUILD"
+horizontal_alignment = 1
+
+[node name="TabC" type="PanelContainer" parent="Overlay/Card/VBox/TabStrip"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Label" type="Label" parent="Overlay/Card/VBox/TabStrip/TabC"]
+layout_mode = 2
+text = "CAPTURE"
+horizontal_alignment = 1
+
+[node name="Header" type="Label" parent="Overlay/Card/VBox"]
+layout_mode = 2
+text = "TAB-FOLD TACTICS"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="Overlay/Card/VBox"]
+layout_mode = 2
+text = "Fold tabs. Hold the L. Outsmart the rival."
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="BadgeRow" type="HBoxContainer" parent="Overlay/Card/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="LShapeBadge" type="Control" parent="Overlay/Card/VBox/BadgeRow"]
+custom_minimum_size = Vector2(76, 56)
+layout_mode = 2
+script = ExtResource("3_badge")
+
+[node name="BadgeLabel" type="Label" parent="Overlay/Card/VBox/BadgeRow"]
+layout_mode = 2
+text = "LIVE AI SKIRMISH"
+vertical_alignment = 1
+
+[node name="Actions" type="VBoxContainer" parent="Overlay/Card/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="LaunchBtn" type="Button" parent="Overlay/Card/VBox/Actions"]
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+text = "LAUNCH SESSION"
+
+[node name="SecondaryRow" type="HBoxContainer" parent="Overlay/Card/VBox/Actions"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="SettingsBtn" type="Button" parent="Overlay/Card/VBox/Actions/SecondaryRow"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "SETTINGS"
+
+[node name="QuitBtn" type="Button" parent="Overlay/Card/VBox/Actions/SecondaryRow"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "QUIT"
+
+[node name="Footer" type="HBoxContainer" parent="Overlay/Card/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="VersionLabel" type="Label" parent="Overlay/Card/VBox/Footer"]
+layout_mode = 2
+text = "v1.0.0"
+
+[node name="PinsLabel" type="Label" parent="Overlay/Card/VBox/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "PINS: 0"
+
+[node name="HintLabel" type="Label" parent="Overlay/Card/VBox/Footer"]
+layout_mode = 2
+text = "B build  /  SPACE strike  /  ESC settings"
